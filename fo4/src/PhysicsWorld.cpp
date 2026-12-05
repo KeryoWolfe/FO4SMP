@@ -199,11 +199,61 @@ namespace FO4SMP
 		UpdateActiveState();
 		const auto offset = ApplyTranslationOffset();
 		stepSimulation(remainingTimeStep, 0, tick);
+		if (logger::Verbose()) {
+			DumpCollisionPlacement(offset);
+		}
 		RestoreTranslationOffset(offset);
 		_accumulatedInterval = 0.0f;
 		writeTransform();
 
 		return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+	}
+
+	// Diagnostic (verbose log, 5 December 2026): once per system, where each collision body's vertices are relative
+	// to its actor (x right, y forward, z up, from the skeleton root), after the first step. TWB's breasts and A-Body's
+	// penis touched a Root-weighted body (VirtualGround, the floor square) every substep; this shows which is misplaced.
+	void PhysicsWorld::DumpCollisionPlacement(const btVector3& a_offset)
+	{
+		static std::unordered_set<const void*> s_dumped;
+		static int s_count = 0;
+		for (int i = 0; i < m_systems.size() && s_count < 40; ++i) {
+			auto* system = dynamic_cast<hdt::Fo4System*>(m_systems[i].get());
+			if (!system || !system->m_skeleton || !s_dumped.insert(system).second) {
+				continue;
+			}
+			++s_count;
+			const auto& w = system->m_skeleton->world;
+			const btVector3 root = hdt::convertNi(w.translate) - a_offset;
+			const btMatrix3x3 basis(hdt::convertNi(w.rotate));
+			logger::info("Placement: skeleton '{}' at ({:.1f}, {:.1f}, {:.1f}); bodies relative to it (x right, y forward, z up):",
+				system->m_skeleton->name.c_str(), w.translate.x, w.translate.y, w.translate.z);
+			for (const auto& body : system->meshes()) {
+				if (!body || body->m_vpos.empty()) {
+					continue;
+				}
+				btVector3 lo(1e9f, 1e9f, 1e9f), hi(-1e9f, -1e9f, -1e9f);
+				for (const auto& v : body->m_vpos) {
+					const btVector3 local = basis.transpose() * (v.pos() - root);
+					lo.setMin(local);
+					hi.setMax(local);
+				}
+				logger::info("  body {} ({} vertices): x {:.1f}..{:.1f}, y {:.1f}..{:.1f}, z {:.1f}..{:.1f}", body->m_name.c_str(), body->m_vpos.size(),
+					lo.x(), hi.x(), lo.y(), hi.y(), lo.z(), hi.z());
+				if (body->m_vpos.size() <= 8) {
+					for (std::size_t k = 0; k < body->m_vpos.size(); ++k) {
+						const btVector3 local = basis.transpose() * (body->m_vpos[k].pos() - root);
+						std::string bones;
+						const auto& vert = body->m_vertices[k];
+						for (int b = 0; b < 4; ++b) {
+							if (vert.m_weight[b] > 0.0f && vert.getBoneIdx(b) < body->m_skinnedBones.size()) {
+								bones += std::format(" {}={:.2f}", body->m_skinnedBones[vert.getBoneIdx(b)].ptr->m_name.c_str(), vert.m_weight[b]);
+							}
+						}
+						logger::info("    vertex {}: ({:.1f}, {:.1f}, {:.1f}){}", k, local.x(), local.y(), local.z(), bones);
+					}
+				}
+			}
+		}
 	}
 
 	void PhysicsWorld::AddSystem(hdt::Fo4System* a_system)

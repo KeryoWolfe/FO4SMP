@@ -66,6 +66,7 @@ namespace FO4SMP
 		};
 		std::unordered_map<std::string, PairStats> _pairs;
 		std::unordered_map<std::string, PairStats> _stepPairs;  // the last Step only
+		void DumpCollisionPlacement(const btVector3& a_offset);
 		// Load counters for the timing line (run 54): contact pairs and contacts per substep.
 		std::uint64_t _stepManifolds = 0, _stepContacts = 0;
 		std::uint64_t _loadSubsteps = 0, _loadManifolds = 0, _loadContacts = 0;
