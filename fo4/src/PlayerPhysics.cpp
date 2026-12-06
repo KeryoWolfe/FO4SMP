@@ -63,6 +63,7 @@ namespace FO4SMP::PlayerPhysics
 			std::vector<Built> built;
 			std::unordered_map<RE::NiNode*, Rest> rest;
 			std::vector<Follow> follow;
+			std::vector<Follow> followBeforeSuspend;  // the kinematic follow list while suspended (all added bones follow then)
 			// Milestone 5: when this actor's face skin entries were last checked for bones outside the scene graph.
 			RE::NiAVObject* headCheckedRoot = nullptr;  // the 3D the face bones were last looked for in
 			std::chrono::steady_clock::time_point headCheckAt{};
@@ -166,6 +167,7 @@ namespace FO4SMP::PlayerPhysics
 			S().rest.clear();
 			S().restOrder.clear();
 			S().follow.clear();
+			S().followBeforeSuspend.clear();
 			S().rootBone = nullptr;
 		}
 
@@ -174,6 +176,7 @@ namespace FO4SMP::PlayerPhysics
 			S().rest.clear();
 			S().restOrder.clear();
 			S().follow.clear();
+			S().followBeforeSuspend.clear();
 			S().rootBone = nullptr;
 			S().placed = false;
 		}
@@ -1361,6 +1364,9 @@ namespace FO4SMP::PlayerPhysics
 			// As FSMP: a model's own extra data wins; defaultBBPs.xml only covers shapes when nothing names a file.
 			const bool haveExtraData = std::ranges::any_of(candidates, [](const Candidate& c) { return c.source.starts_with("extra data"); }) &&
 			                           !std::ranges::any_of(candidates, [](const Candidate& c) { return c.source.starts_with("the attach"); });
+			if (!candidates.empty() && S().placed) {
+				ClearPlacement();  // the placement kept while waiting (selection switch); the build places again
+			}
 			std::set<std::pair<RE::NiAVObject*, std::string>> seen;
 			for (const auto& c : candidates) {
 				if (haveExtraData && !c.source.starts_with("extra data")) {
@@ -2039,6 +2045,10 @@ namespace FO4SMP::PlayerPhysics
 					if (InView(a_root->world.translate)) {
 						S().outOfViewSince = {};
 						if (S().suspended) {
+							// Back to only the kinematic added bones following; the simulated ones start from where the
+							// rest placement left them (their rest pose on the body).
+							S().follow = std::move(S().followBeforeSuspend);
+							S().followBeforeSuspend.clear();
 							for (const auto& b : S().built) {
 								PhysicsWorld::Get()->AddSystem(b.system.get());
 							}
@@ -2055,6 +2065,17 @@ namespace FO4SMP::PlayerPhysics
 							for (const auto& b : S().built) {
 								PhysicsWorld::Get()->RemoveSystem(b.system.get());
 							}
+							// 6 December 2026: suspended, the simulated added bones (TWB's breasts, A-Body's penis, under
+							// Root) were left at their last place relative to Root and stayed behind as the body moved
+							// (seen at the edge of view). While suspended, every added bone follows its NIF parent at rest.
+							if (!S().restOrder.empty()) {
+								S().followBeforeSuspend = S().follow;
+								S().follow.clear();
+								for (auto* node : S().restOrder) {
+									const auto& rest = S().rest.at(node);
+									S().follow.push_back({ node, rest.anchor, rest.relative });
+								}
+							}
 							S().suspended = true;
 							if (s_logged < 40) {
 								++s_logged;
@@ -2063,6 +2084,9 @@ namespace FO4SMP::PlayerPhysics
 						}
 					}
 				}
+			}
+			if (a_root && S().built.empty() && S().placed) {
+				ApplyFollow();  // switched to simulated: the placement holds until the physics is built
 			}
 			if (!a_root || a_now < S().nextCheck) {
 				return;
@@ -2164,9 +2188,27 @@ namespace FO4SMP::PlayerPhysics
 				} else if (state.simulate != a_simulate) {
 					g_current = &state;
 					Drop(a_simulate ? "now simulated" : "now only placed (not among the nearest, or quarantined)");
-					ClearPlacement();
 					state.simulate = a_simulate;
-					state.root = nullptr;  // rebuild or re-place
+					// 6 December 2026: the switch left the body's added bones (breasts, penis) unplaced for a second
+					// (they stayed behind as the body moved). The 3D is already loaded: place them now when switching to
+					// placed, and keep the placement following until the physics is built when switching to simulated.
+					auto* root = RootOf(state);
+					if (!a_simulate) {
+						ClearPlacement();
+						if (root && PlaceOnly(root)) {
+							state.root = root;
+							state.generation = a->generation;
+						} else {
+							ClearPlacement();
+							state.root = nullptr;  // re-place
+						}
+					} else if (root && state.placed && root == state.root) {
+						state.rootSince = a_now;
+						state.nextCheck = a_now + Seconds(kScanDelaySeconds);
+					} else {
+						ClearPlacement();
+						state.root = nullptr;  // rebuild
+					}
 					if (a_simulate) {
 						logger::info("NPC {:08X} physics: selected (about {:.0f} units from the player){}", a->formID, a_near.distance,
 							g_noCollision.contains(a->formID) ? ", without collisions" : "");
