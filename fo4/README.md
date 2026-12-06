@@ -63,6 +63,11 @@ cmake --build --preset release
 
 The first configure builds FSMP's patched Bullet, oneTBB and spdlog (with `wchar`) through vcpkg.
 
+`build.bat` does the routine build after the first configure: `git pull` (and submodules), the newest Visual
+Studio's x64 tools if it isn't run from a Native Tools prompt, then `cmake --build --preset release`.
+`build.bat zip` also makes the release archives, `build.bat nopull` skips the pull, `build.bat clean` deletes
+`build/release` first (then configure again with the deploy folders).
+
 ## Checks without the game
 
 - `tests/run-config-tests.sh`: FSMP's GlobalConfig suite plus a parse of the shipped `configs.json`.
