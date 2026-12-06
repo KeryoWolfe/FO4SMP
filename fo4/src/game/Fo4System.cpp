@@ -931,6 +931,43 @@ namespace hdt
 					logger::debug("Shape {}: bone spheres from vertices; the skin data's centers are {:.1f} units off on average as bone space, {:.1f} as mesh space",
 						meshName, fileOffset / compared, fileOffsetSkin / compared);
 				}
+				// Diagnostic (6 December 2026): the player's SMP Head collision mesh had vertices hundreds of thousands
+				// of units away (skin centers 26,513 off). When a shape's skin data and vertices disagree that much, log
+				// each bone: its vertices (count, mean in shape space), where its bind puts it in shape space, the
+				// skin data's center and ours (bone space), and where its node is relative to the skeleton.
+				if (compared && fileOffset / compared > 100.0f && logger::Verbose()) {
+					btVector3 lo(1e9f, 1e9f, 1e9f), hi(-1e9f, -1e9f, -1e9f);
+					for (const auto& sv : skinned.vertices) {
+						lo.setMin(convertNi(sv.position));
+						hi.setMax(convertNi(sv.position));
+					}
+					logger::info("Skin check {}: {} vertices{} in shape space x {:.1f}..{:.1f}, y {:.1f}..{:.1f}, z {:.1f}..{:.1f}", meshName, skinned.vertices.size(),
+						skinned.dynamicPositions ? " (dynamic buffer)" : "", lo.x(), hi.x(), lo.y(), hi.y(), lo.z(), hi.z());
+					std::vector<btVector3> meanPos(skinned.bones.size(), btVector3(0, 0, 0));
+					std::vector<int> n(skinned.bones.size(), 0);
+					for (const auto& sv : skinned.vertices) {
+						for (int k = 0; k < 4; ++k) {
+							if (sv.weights[k] > 0.0f) {
+								meanPos[sv.bones[k]] += convertNi(sv.position);
+								++n[sv.bones[k]];
+							}
+						}
+					}
+					const auto skel = m_skeleton ? m_skeleton->world.translate : RE::NiPoint3{};
+					for (std::size_t b = 0; b < skinned.bones.size(); ++b) {
+						const auto& sb = skinned.bones[b];
+						const auto bind = convertNi(sb.skinToBone).inverse().getOrigin();
+						const auto file = convertNi(sb.boundCenter);
+						const auto mean = n[b] ? meanPos[b] / static_cast<float>(n[b]) : btVector3(0, 0, 0);
+						std::string where = "no node";
+						if (sb.node) {
+							const auto w = sb.node->world.translate - skel;
+							where = std::format("node '{}' ({:.1f}, {:.1f}, {:.1f}) from the skeleton{}", sb.node->name.c_str(), w.x, w.y, w.z, sb.node->parent ? "" : ", no parent");
+						}
+						logger::info("  bone {}: {} vertices, mean ({:.1f}, {:.1f}, {:.1f}); bind at ({:.1f}, {:.1f}, {:.1f}); centers skin data ({:.1f}, {:.1f}, {:.1f}) ours ({:.1f}, {:.1f}, {:.1f}); {}",
+							b, n[b], mean.x(), mean.y(), mean.z(), bind.x(), bind.y(), bind.z(), file.x(), file.y(), file.z(), sphereCenter[b].x(), sphereCenter[b].y(), sphereCenter[b].z(), where);
+					}
+				}
 			}
 
 			// Bones: each skin bone becomes (or reuses) a physics bone.
@@ -1121,6 +1158,15 @@ namespace hdt
 			const int offset = entry.second;
 			for (std::size_t j = 0; j + 2 < skinned.triangles.size(); j += 3) {
 				shape->addTriangle(skinned.triangles[j] + offset, skinned.triangles[j + 1] + offset, skinned.triangles[j + 2] + offset);
+			}
+			// Diagnostic (6 December 2026): standing NPCs' penis, anus and breasts touch VirtualGround (the floor square,
+			// with one unused vertex at the chest) every step; list the triangles the game gives for small shapes.
+			if (logger::Verbose() && skinned.vertices.size() <= 8) {
+				std::string list;
+				for (std::size_t j = 0; j + 2 < skinned.triangles.size(); j += 3) {
+					list += std::format(" ({}, {}, {})", skinned.triangles[j], skinned.triangles[j + 1], skinned.triangles[j + 2]);
+				}
+				logger::info("Triangles of {}: {} vertices, {} triangle(s), offset {}:{}", entry.first.c_str(), skinned.vertices.size(), skinned.triangles.size() / 3, offset, list);
 			}
 		}
 

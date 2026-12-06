@@ -63,7 +63,8 @@ namespace FO4SMP::PlayerPhysics
 			std::vector<Built> built;
 			std::unordered_map<RE::NiNode*, Rest> rest;
 			std::vector<Follow> follow;
-			std::vector<Follow> followBeforeSuspend;  // the kinematic follow list while suspended (all added bones follow then)
+			std::vector<Follow> followBeforeSuspend;
+			std::chrono::steady_clock::time_point simulatedSince{};  // when the NPC was last chosen for physics  // the kinematic follow list while suspended (all added bones follow then)
 			// Milestone 5: when this actor's face skin entries were last checked for bones outside the scene graph.
 			RE::NiAVObject* headCheckedRoot = nullptr;  // the 3D the face bones were last looked for in
 			std::chrono::steady_clock::time_point headCheckAt{};
@@ -1590,6 +1591,7 @@ namespace FO4SMP::PlayerPhysics
 
 		constexpr double kSelectSeconds = 1.0;      // how often the simulated NPCs are chosen again
 		constexpr float kNpcKeepBonus = 500.0f;     // selection hysteresis, game units
+		constexpr double kNpcMinHoldSeconds = 15.0;  // an NPC chosen for physics keeps it at least this long while in range
 		constexpr float kPlaceDistance = 8000.0f;   // NPCs not simulated but this near get their added bones placed
 
 		RE::NiAVObject* RootOf(const ActorState& a_state)
@@ -2156,8 +2158,12 @@ namespace FO4SMP::PlayerPhysics
 					// NPCs crossed the 2,000-unit line or swapped places in the nearest four).
 					const auto it = g_actors.find(a.formID);
 					const bool active = it != g_actors.end() && it->second.simulate;
+					// 6 December 2026: with the player moving through a town, NPCs a few hundred units apart still swapped
+					// every few seconds (110 swaps to placed in 25 minutes), each rebuild restarting their physics. A newly
+					// chosen NPC now keeps physics for kNpcMinHoldSeconds while it stays in range.
+					const bool held = active && a_now - it->second.simulatedSince < Seconds(kNpcMinHoldSeconds);
 					if (g_npcPhysics && !g_quarantined.contains(a.formID) && !g_unsimulatable.contains(a.formID) && g_maxActive > 1 && d <= g_npcDistance + (active ? kNpcKeepBonus : 0.0f)) {
-						simulate.push_back({ active ? std::max(0.0f, d - kNpcKeepBonus) : d, d, &a });
+						simulate.push_back({ held ? -1.0f : active ? std::max(0.0f, d - kNpcKeepBonus) : d, d, &a });
 					} else if (d <= kPlaceDistance) {
 						place.push_back({ d, d, &a });
 					}
@@ -2181,6 +2187,7 @@ namespace FO4SMP::PlayerPhysics
 					state.handle = a->handle;
 					state.generation = a->generation;
 					state.simulate = a_simulate;
+					state.simulatedSince = a_now;
 					if (a_simulate) {
 						logger::info("NPC {:08X} physics: selected (about {:.0f} units from the player){}", a->formID, a_near.distance,
 							g_noCollision.contains(a->formID) ? ", without collisions" : "");
@@ -2189,6 +2196,7 @@ namespace FO4SMP::PlayerPhysics
 					g_current = &state;
 					Drop(a_simulate ? "now simulated" : "now only placed (not among the nearest, or quarantined)");
 					state.simulate = a_simulate;
+					state.simulatedSince = a_now;
 					// 6 December 2026: the switch left the body's added bones (breasts, penis) unplaced for a second
 					// (they stayed behind as the body moved). The 3D is already loaded: place them now when switching to
 					// placed, and keep the placement following until the physics is built when switching to simulated.
