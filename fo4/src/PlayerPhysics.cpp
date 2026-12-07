@@ -64,7 +64,9 @@ namespace FO4SMP::PlayerPhysics
 			std::unordered_map<RE::NiNode*, Rest> rest;
 			std::vector<Follow> follow;
 			std::vector<Follow> followBeforeSuspend;
-			std::chrono::steady_clock::time_point simulatedSince{};  // when the NPC was last chosen for physics  // the kinematic follow list while suspended (all added bones follow then)
+			std::chrono::steady_clock::time_point simulatedSince{};  // when the NPC was last chosen for physics
+			std::chrono::steady_clock::time_point earlyAt{};         // a new 3D: face and added bones placed at this time, before the build
+			bool earlyDone = true;  // the kinematic follow list while suspended (all added bones follow then)
 			// Milestone 5: when this actor's face skin entries were last checked for bones outside the scene graph.
 			RE::NiAVObject* headCheckedRoot = nullptr;  // the 3D the face bones were last looked for in
 			std::chrono::steady_clock::time_point headCheckAt{};
@@ -1591,7 +1593,8 @@ namespace FO4SMP::PlayerPhysics
 
 		constexpr double kSelectSeconds = 1.0;      // how often the simulated NPCs are chosen again
 		constexpr float kNpcKeepBonus = 500.0f;     // selection hysteresis, game units
-		constexpr double kNpcMinHoldSeconds = 15.0;  // an NPC chosen for physics keeps it at least this long while in range
+		constexpr double kNpcMinHoldSeconds = 15.0;
+		constexpr double kEarlyPlaceSeconds = 0.1;  // a new 3D: face bones and added bones placed this soon (the build waits kScanDelaySeconds)  // an NPC chosen for physics keeps it at least this long while in range
 		constexpr float kPlaceDistance = 8000.0f;   // NPCs not simulated but this near get their added bones placed
 
 		RE::NiAVObject* RootOf(const ActorState& a_state)
@@ -1973,6 +1976,18 @@ namespace FO4SMP::PlayerPhysics
 			if (a_root != S().headCheckedRoot) {
 				S().headCheckedRoot = a_root;
 				S().headCheckAt = a_now + Seconds(kScanDelaySeconds);
+				// 6 December 2026: a new 3D (leaving workshop mode reloads the player's) showed a stretched face and
+				// unplaced breasts/penis for the second before the build. Place them after kEarlyPlaceSeconds; the
+				// face check at kScanDelaySeconds and the build still run as before.
+				S().earlyAt = a_now + Seconds(kEarlyPlaceSeconds);
+				S().earlyDone = false;
+			}
+			if (a_root && !S().earlyDone && a_now >= S().earlyAt) {
+				S().earlyDone = true;
+				BuildFace(a_root);
+				if (S().simulate && S().built.empty() && !S().placed && a_root == S().root) {
+					PlaceOnly(a_root);  // held by ApplyFollow until the build, which clears it
+				}
 			}
 			if (a_root && S().headCheckAt.time_since_epoch().count() && a_now >= S().headCheckAt) {
 				if (BuildFace(a_root) > 0 && S().simulate && Face().systemsBuilt) {
