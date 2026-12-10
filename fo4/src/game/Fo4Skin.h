@@ -57,6 +57,11 @@ namespace hdt::fo4
 	// success, or why the file couldn't be read. a_data is the whole file.
 	std::string ReadNifSkinBoneNames(std::string_view a_data, std::unordered_map<std::string, std::vector<std::string>>& a_out);
 
+	// The vertex positions (shape space) of each skinned shape in a Fallout 4 NIF: shape name -> positions, in the
+	// shape's vertex order. Used when a face shape's runtime positions can't be read (a BSDynamicTriShape whose own
+	// buffer held garbage, 9 December 2026). Returns "" on success, or why the file couldn't be read.
+	std::string ReadNifShapePositions(std::string_view a_data, std::unordered_map<std::string, std::vector<RE::NiPoint3>>& a_out);
+
 	// The node tree of a Fallout 4 NIF: each NiNode-type block's parent name and local transform (rotation
 	// converted to the engine's in-memory layout, as its loader does). a_data is the whole file.
 	struct NifNode

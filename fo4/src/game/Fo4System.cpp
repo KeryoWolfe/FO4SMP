@@ -854,6 +854,39 @@ namespace hdt
 				continue;
 			}
 
+			// 9 December 2026: SMP Head's face shape (a BSDynamicTriShape) read positions from its own buffer that were
+			// garbage (x up to 368,956, y and z 0: collision vertices hundreds of thousands of units away, the face
+			// exploding). When the positions don't fit a body part, take the head part NIF's instead (no face-generation
+			// morphs, close enough for collision).
+			if (skinned.dynamicPositions && !skinned.vertices.empty()) {
+				RE::NiPoint3 lo = skinned.vertices[0].position, hi = lo;
+				for (const auto& sv : skinned.vertices) {
+					lo = { std::min(lo.x, sv.position.x), std::min(lo.y, sv.position.y), std::min(lo.z, sv.position.z) };
+					hi = { std::max(hi.x, sv.position.x), std::max(hi.y, sv.position.y), std::max(hi.z, sv.position.z) };
+				}
+				const float extent = std::max({ hi.x - lo.x, hi.y - lo.y, hi.z - lo.z });
+				const bool flat = (hi.y - lo.y) < 0.01f || (hi.z - lo.z) < 0.01f || (hi.x - lo.x) < 0.01f;
+				if (!(extent < 500.0f) || flat) {
+					const std::vector<RE::NiPoint3>* nifPositions = nullptr;
+					if (m_nifPositions) {
+						if (const auto it = m_nifPositions->find(name); it != m_nifPositions->end()) {
+							nifPositions = &it->second;
+						}
+					}
+					if (nifPositions && nifPositions->size() == skinned.vertices.size()) {
+						for (std::size_t v = 0; v < skinned.vertices.size(); ++v) {
+							skinned.vertices[v].position = (*nifPositions)[v];
+						}
+						logger::info("Shape {} for {}: positions from its own buffer don't fit (x {:.1f}..{:.1f}, y {:.1f}..{:.1f}, z {:.1f}..{:.1f}); using the NIF's",
+							meshName, name, lo.x, hi.x, lo.y, hi.y, lo.z, hi.z);
+					} else {
+						logger::warn("Shape {} for {} skipped: positions from its own buffer don't fit (x {:.1f}..{:.1f}, y {:.1f}..{:.1f}, z {:.1f}..{:.1f}) and the NIF has none for {} vertices",
+							meshName, name, lo.x, hi.x, lo.y, hi.y, lo.z, hi.z, skinned.vertices.size());
+						continue;
+					}
+				}
+			}
+
 			// Fallout 4: fill the null bone entries from the NIF's bone names (A-Body's Virtual* shapes).
 			if (m_nifBoneNames && skinned.unresolved) {
 				if (const auto nifNames = m_nifBoneNames->find(std::string{ meshName }); nifNames != m_nifBoneNames->end() && nifNames->second.size() == skinned.bones.size()) {
@@ -1158,15 +1191,6 @@ namespace hdt
 			const int offset = entry.second;
 			for (std::size_t j = 0; j + 2 < skinned.triangles.size(); j += 3) {
 				shape->addTriangle(skinned.triangles[j] + offset, skinned.triangles[j + 1] + offset, skinned.triangles[j + 2] + offset);
-			}
-			// Diagnostic (6 December 2026): standing NPCs' penis, anus and breasts touch VirtualGround (the floor square,
-			// with one unused vertex at the chest) every step; list the triangles the game gives for small shapes.
-			if (logger::Verbose() && skinned.vertices.size() <= 8) {
-				std::string list;
-				for (std::size_t j = 0; j + 2 < skinned.triangles.size(); j += 3) {
-					list += std::format(" ({}, {}, {})", skinned.triangles[j], skinned.triangles[j + 1], skinned.triangles[j + 2]);
-				}
-				logger::info("Triangles of {}: {} vertices, {} triangle(s), offset {}:{}", entry.first.c_str(), skinned.vertices.size(), skinned.triangles.size() / 3, offset, list);
 			}
 		}
 

@@ -451,6 +451,82 @@ namespace hdt::fo4
 		return a_out.empty() ? "no skinned shapes found" : std::string{};
 	}
 
+	std::string ReadNifShapePositions(std::string_view a_data, std::unordered_map<std::string, std::vector<RE::NiPoint3>>& a_out)
+	{
+		a_out.clear();
+		NifFile file;
+		if (auto error = ParseNif(a_data, file); !error.empty()) {
+			return error;
+		}
+		auto half = [](std::uint16_t h) -> float {
+			const std::uint32_t sign = (h & 0x8000u) << 16;
+			std::uint32_t exp = (h >> 10) & 0x1F;
+			std::uint32_t man = h & 0x3FF;
+			std::uint32_t bits;
+			if (exp == 0) {
+				if (man == 0) {
+					bits = sign;
+				} else {  // subnormal
+					exp = 127 - 15 + 1;
+					while (!(man & 0x400)) {
+						man <<= 1;
+						--exp;
+					}
+					man &= 0x3FF;
+					bits = sign | (exp << 23) | (man << 13);
+				}
+			} else if (exp == 31) {
+				bits = sign | 0x7F800000u | (man << 13);
+			} else {
+				bits = sign | ((exp - 15 + 127) << 23) | (man << 13);
+			}
+			float f;
+			std::memcpy(&f, &bits, 4);
+			return f;
+		};
+		for (std::uint32_t i = 0; i < file.numBlocks; ++i) {
+			const auto type = file.TypeOf(static_cast<std::int32_t>(i));
+			if (type != "BSTriShape"sv && type != "BSSubIndexTriShape"sv && type != "BSDynamicTriShape"sv && type != "BSMeshLODTriShape"sv) {
+				continue;
+			}
+			// NiObjectNET, NiAVObject (BS 130), BSTriShape: bounding sphere, skin, shader, alpha, vertex desc,
+			// triangle count (uint32 at BS 130), vertex count, data size, then the vertex data.
+			NifReader s{ a_data.substr(file.offsets[i], file.sizes[i]) };
+			const auto name = s.Get<std::uint32_t>();
+			const auto numExtra = s.Get<std::uint32_t>();
+			s.pos += 4ull * numExtra + 4;
+			s.pos += 4 + 12 + 36 + 4 + 4 + 16;
+			const auto skinRef = s.Get<std::int32_t>();
+			s.pos += 4 + 4;
+			const auto desc = s.Get<std::uint64_t>();
+			s.Get<std::uint32_t>();  // triangles
+			const auto numVertices = s.Get<std::uint16_t>();
+			const auto dataSize = s.Get<std::uint32_t>();
+			const std::uint32_t vertexSize = static_cast<std::uint32_t>(desc & 0xF) * 4;
+			const bool full = ((desc >> 44) & 0x400) != 0;
+			if (!s.ok || skinRef < 0 || dataSize == 0 || vertexSize < 8 || s.pos + static_cast<std::size_t>(numVertices) * vertexSize > s.data.size()) {
+				continue;
+			}
+			std::vector<RE::NiPoint3> positions(numVertices);
+			for (std::uint32_t v = 0; v < numVertices; ++v) {
+				const auto* at = s.data.data() + s.pos + static_cast<std::size_t>(v) * vertexSize;
+				if (full) {
+					float xyz[3];
+					std::memcpy(xyz, at, 12);
+					positions[v] = { xyz[0], xyz[1], xyz[2] };
+				} else {
+					std::uint16_t h[3];
+					std::memcpy(h, at, 6);
+					positions[v] = { half(h[0]), half(h[1]), half(h[2]) };
+				}
+			}
+			if (name < file.strings.size()) {
+				a_out[file.strings[name]] = std::move(positions);
+			}
+		}
+		return a_out.empty() ? "no skinned shapes found" : std::string{};
+	}
+
 	std::string ReadNifStringExtraData(std::string_view a_data, std::string_view a_key)
 	{
 		NifFile file;

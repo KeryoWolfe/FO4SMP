@@ -228,6 +228,7 @@ namespace FO4SMP::PlayerPhysics
 			std::string nif;
 			std::string xml;
 			std::vector<std::string> nifShapes;  // the NIF's skinned shape names (the XML's shape names)
+			std::unordered_map<std::string, std::vector<RE::NiPoint3>> nifPositions;  // fallback when the runtime positions are unreadable
 		};
 		struct FaceNodes
 		{
@@ -457,6 +458,7 @@ namespace FO4SMP::PlayerPhysics
 								for (const auto& [shapeName, bones] : nifShapes) {
 									part.nifShapes.push_back(shapeName);
 								}
+								hdt::fo4::ReadNifShapePositions(data, part.nifPositions);
 								logger::info("{}: face part '{}' ({}): {} skin entr(ies) pointed at the actor's own bones{}", Label(), tri->name.c_str(), nifPath, orphans.size(),
 									xml.empty() ? std::string{ ", no physics" } : std::format(", physics {}", xml));
 								if (!xml.empty()) {
@@ -1530,6 +1532,7 @@ namespace FO4SMP::PlayerPhysics
 				}
 				hdt::Fo4SystemCreator creator;
 				creator.m_extraNodes = &face.byName;
+				creator.m_nifPositions = &part.nifPositions;
 				const auto start = std::chrono::steady_clock::now();
 				auto system = creator.createOrUpdateSystem(skeleton, part.shape->parent, &physics, {}, nullptr);
 				const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
