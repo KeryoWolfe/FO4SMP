@@ -43,10 +43,13 @@ namespace FO4SMP::PlayerPhysics
 		// (run 13: the penis goes rogue while moving). Each frame, before the physics reads the skeleton,
 		// such a subtree is put back where it was relative to the nearest real bone (Penis_Offset,
 		// Pelvis_Rear_skin...). A stopgap until the attach hooks give these bones their real parents.
+		// Held references (9 December 2026): a follow entry outliving its nodes (an outfit's node freed while the
+		// placement waited for a build) crashed ApplyFollow reading the freed anchor's world. Holding a reference keeps
+		// a detached node's memory valid until the entry is cleared.
 		struct Follow
 		{
-			RE::NiNode* node;
-			RE::NiNode* anchor;
+			RE::NiPointer<RE::NiNode> node;
+			RE::NiPointer<RE::NiNode> anchor;
 			RE::NiTransform relative;
 		};
 		// Milestone 4: everything above, per actor (the player and the NPCs being simulated).
@@ -72,7 +75,7 @@ namespace FO4SMP::PlayerPhysics
 			std::chrono::steady_clock::time_point headCheckAt{};
 			bool usingNifPlacement = false;
 			std::vector<RE::NiNode*> restOrder;  // placed added bones, parents first
-			RE::NiNode* rootBone = nullptr;
+			RE::NiPointer<RE::NiNode> rootBone;  // held, like the follow entries
 			std::chrono::steady_clock::time_point nextCheck{};
 			bool reportedEmpty = false;
 			std::chrono::steady_clock::time_point rootSince{};
@@ -171,7 +174,7 @@ namespace FO4SMP::PlayerPhysics
 			S().restOrder.clear();
 			S().follow.clear();
 			S().followBeforeSuspend.clear();
-			S().rootBone = nullptr;
+			S().rootBone.reset();
 		}
 
 		void ClearPlacement()
@@ -180,7 +183,7 @@ namespace FO4SMP::PlayerPhysics
 			S().restOrder.clear();
 			S().follow.clear();
 			S().followBeforeSuspend.clear();
-			S().rootBone = nullptr;
+			S().rootBone.reset();
 			S().placed = false;
 		}
 
@@ -1039,10 +1042,10 @@ namespace FO4SMP::PlayerPhysics
 						continue;
 					}
 					const auto& rest = S().rest.at(node);
-					S().follow.push_back({ node, rest.anchor, rest.relative });
+					S().follow.push_back({ RE::NiPointer<RE::NiNode>(node), RE::NiPointer<RE::NiNode>(rest.anchor), rest.relative });
 				}
 				logger::info("{}: {} kinematic added bone(s) follow their NIF parents each frame", Label(), S().follow.size());
-				S().rootBone = rootBone;
+				S().rootBone = RE::NiPointer<RE::NiNode>(rootBone);
 				return;
 			}
 			std::vector<RE::NiNode*> roots;
@@ -1072,10 +1075,10 @@ namespace FO4SMP::PlayerPhysics
 				if (!anchor) {
 					continue;
 				}
-				S().follow.push_back({ node, anchor, hdt::fo4::LocalFromWorld(anchor->world, node->world) });
+				S().follow.push_back({ RE::NiPointer<RE::NiNode>(node), RE::NiPointer<RE::NiNode>(anchor), hdt::fo4::LocalFromWorld(anchor->world, node->world) });
 				if (Verbose()) logger::info("{}: kinematic added bone '{}' (under Root) now follows '{}' ({:.1f} units away)", Label(), node->name.c_str(), anchor->name.c_str(), std::sqrt(best));
 			}
-			S().rootBone = rootBone;
+			S().rootBone = RE::NiPointer<RE::NiNode>(rootBone);
 		}
 
 		void ApplyFollow()
@@ -1098,7 +1101,7 @@ namespace FO4SMP::PlayerPhysics
 				const auto world = hdt::fo4::Compose(f.anchor->world, f.relative);
 				f.node->local = hdt::fo4::LocalFromWorld(f.node->parent ? f.node->parent->world : S().rootBone->world, world);
 				f.node->world = world;
-				follow(f.node, 0);
+				follow(f.node.get(), 0);
 			}
 		}
 
@@ -1582,10 +1585,10 @@ namespace FO4SMP::PlayerPhysics
 			}
 			for (auto* node : S().restOrder) {
 				const auto& rest = S().rest.at(node);
-				S().follow.push_back({ node, rest.anchor, rest.relative });
+				S().follow.push_back({ RE::NiPointer<RE::NiNode>(node), RE::NiPointer<RE::NiNode>(rest.anchor), rest.relative });
 			}
-			S().rootBone = hdt::fo4::findNode(skeleton, RE::BSFixedString("Root"));
-			S().placed = S().rootBone != nullptr;
+			S().rootBone = RE::NiPointer<RE::NiNode>(hdt::fo4::findNode(skeleton, RE::BSFixedString("Root")));
+			S().placed = S().rootBone.get() != nullptr;
 			return S().placed;
 		}
 
@@ -2025,6 +2028,9 @@ namespace FO4SMP::PlayerPhysics
 			// the attach settles.
 			if (a_generation != S().generation) {
 				S().generation = a_generation;
+				if (S().built.empty() && S().placed) {
+					ClearPlacement();  // the placement held until the build (new 3D, selection switch) may point at the old outfit's nodes
+				}
 				if (a_root == S().root) {
 					Drop("a physics outfit attached");
 					S().reportedEmpty = false;
@@ -2033,6 +2039,7 @@ namespace FO4SMP::PlayerPhysics
 			}
 			if (a_root != S().root) {
 				Drop(S().isPlayer ? "the player's 3D changed" : "the NPC's 3D changed");
+				ClearPlacement();  // a placement held until the build belongs to the old 3D
 				S().root = a_root;
 				S().rootSince = a_now;
 				S().reportedEmpty = false;
@@ -2090,7 +2097,7 @@ namespace FO4SMP::PlayerPhysics
 								S().follow.clear();
 								for (auto* node : S().restOrder) {
 									const auto& rest = S().rest.at(node);
-									S().follow.push_back({ node, rest.anchor, rest.relative });
+									S().follow.push_back({ RE::NiPointer<RE::NiNode>(node), RE::NiPointer<RE::NiNode>(rest.anchor), rest.relative });
 								}
 							}
 							S().suspended = true;
