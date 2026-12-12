@@ -35,8 +35,15 @@ namespace hdt
 		RE::NiPointer<RE::NiNode> m_node;
 		RE::NiPointer<RE::NiNode> m_skeleton;
 
+		static constexpr float kMinScale = 0.01f;     // a node scale below this is taken as a glitch, not a real size
+		static constexpr int   kScaleJumpFrames = 30;  // reads a >5x scale jump must hold before it is believed
+
 	private:
+		void NoteBadScale(float a_new, float a_old);
+
 		int m_forceUpdateType;
 		bool m_reportedBadWrite = false;
+		bool m_reportedBadScale = false;
+		int m_scaleJumpReads = 0;
 	};
 }

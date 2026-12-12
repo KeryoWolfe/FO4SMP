@@ -36,6 +36,7 @@ namespace FO4SMP
 		_loadManifolds += _stepManifolds;
 		_loadContacts += _stepContacts;
 		_stepManifolds = _stepContacts = 0;
+		_substepStart.clear();
 		if (!m_collisionObjects.size()) {
 			return;
 		}
@@ -47,6 +48,11 @@ namespace FO4SMP
 				constraint->getRigidBodyB().isStaticOrKinematicObject()) {
 				constraint->setEnabled(false);
 			}
+		}
+		// Before the solve: split impulse moves bodies during it (see integrateTransforms).
+		_substepStart.resize(m_nonStaticRigidBodies.size());
+		for (int i = 0; i < m_nonStaticRigidBodies.size(); ++i) {
+			_substepStart[i] = m_nonStaticRigidBodies[i]->getWorldTransform();
 		}
 		btDiscreteDynamicsWorldMt::solveConstraints(a_solverInfo);
 		// After solving, so each point's applied impulse is known. With split impulse (above), Bullet corrects overlap
@@ -91,12 +97,87 @@ namespace FO4SMP
 		static_cast<hdt::CollisionDispatcher*>(m_dispatcher1)->clearAllManifold();
 	}
 
+	void PhysicsWorld::integrateTransforms(btScalar a_timeStep)
+	{
+		// Velocities first: a non-finite one is zeroed (FSMP's clamp lets NaN through), a fast one is scaled down.
+		for (int i = 0; i < m_nonStaticRigidBodies.size(); ++i) {
+			auto* body = m_nonStaticRigidBodies[i];
+			if (body->isStaticOrKinematicObject()) {
+				continue;  // animated: its velocity is the animation's
+			}
+			auto lv = body->getLinearVelocity();
+			auto av = body->getAngularVelocity();
+			bool changed = false;
+			const float speed = lv.length();
+			if (!std::isfinite(speed)) {
+				lv.setZero();
+				changed = true;
+			} else if (speed > kMaxBoneSpeed) {
+				lv *= kMaxBoneSpeed / speed;
+				changed = true;
+			}
+			const float spin = av.length();
+			if (!std::isfinite(spin)) {
+				av.setZero();
+				changed = true;
+			} else if (spin > kMaxBoneSpin) {
+				av *= kMaxBoneSpin / spin;
+				changed = true;
+			}
+			if (changed) {
+				body->setLinearVelocity(lv);
+				body->setAngularVelocity(av);
+				++_limitedMoves;
+			}
+		}
+
+		hdt::SkinnedMeshWorld::integrateTransforms(a_timeStep);
+
+		// Then the whole move of the substep (the solver's overlap push plus the integrated velocity), against the
+		// pose before the solve: no farther than kMaxBoneSpeed allows; a non-finite pose goes back to where it was.
+		if (_substepStart.size() != static_cast<std::size_t>(m_nonStaticRigidBodies.size())) {
+			return;
+		}
+		const float maxMove = kMaxBoneSpeed * a_timeStep;
+		for (int i = 0; i < m_nonStaticRigidBodies.size(); ++i) {
+			auto* body = m_nonStaticRigidBodies[i];
+			if (body->isStaticOrKinematicObject()) {
+				continue;
+			}
+			const auto& start = _substepStart[i];
+			auto t = body->getWorldTransform();
+			const auto& b = t.getBasis();
+			const btVector3 move = t.getOrigin() - start.getOrigin();
+			const float distance = move.length();
+			bool finite = std::isfinite(distance);
+			for (int r = 0; r < 3 && finite; ++r) {
+				finite = std::isfinite(b[r][0]) && std::isfinite(b[r][1]) && std::isfinite(b[r][2]);
+			}
+			if (!finite) {
+				t = start;
+				body->setLinearVelocity(btVector3(0, 0, 0));
+				body->setAngularVelocity(btVector3(0, 0, 0));
+			} else if (distance > maxMove) {
+				t.setOrigin(start.getOrigin() + move * (maxMove / distance));
+			} else {
+				continue;
+			}
+			body->setWorldTransform(t);
+			body->setInterpolationWorldTransform(t);
+			++_limitedMoves;
+		}
+	}
+
 	std::string PhysicsWorld::TakeLoadReport()
 	{
 		const auto steps = std::max<std::uint64_t>(_loadSubsteps, 1);
 		auto out = std::format("; world: {} system(s), {} collision object(s), {:.0f} contact pair(s) and {:.0f} contact(s) a substep",
 			m_systems.size(), m_collisionObjects.size(), double(_loadManifolds) / steps, double(_loadContacts) / steps);
+		if (_limitedMoves) {
+			out += std::format("; {} simulated bone move(s) slowed to the limit", _limitedMoves);
+		}
 		_loadSubsteps = _loadManifolds = _loadContacts = 0;
+		_limitedMoves = 0;
 		return out;
 	}
 

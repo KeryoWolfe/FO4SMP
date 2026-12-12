@@ -58,6 +58,15 @@ namespace FO4SMP
 		// Counts FSMP's contacts before they are solved (they are rebuilt and cleared every substep).
 		void solveConstraints(btContactSolverInfo& a_solverInfo) override;
 
+		// Motion limit (11 December 2026): no simulated bone moves faster than kMaxBoneSpeed or spins faster than
+		// kMaxBoneSpin in a substep. Bullet's split impulse pushes overlapping bodies apart by moving them directly,
+		// outside their velocity, so FSMP's 1e9 velocity clamp never sees that push; this limits the total move.
+		void integrateTransforms(btScalar a_timeStep) override;
+		static constexpr float kMaxBoneSpeed = 5000.0f;  // game units/s (a sprint is ~600; a vertibird well under this)
+		static constexpr float kMaxBoneSpin = 200.0f;    // rad/s
+		std::vector<btTransform> _substepStart;          // m_nonStaticRigidBodies' transforms before the solve
+		std::uint32_t _limitedMoves = 0;                 // since the last load report
+
 		struct PairStats
 		{
 			std::uint64_t contacts = 0;

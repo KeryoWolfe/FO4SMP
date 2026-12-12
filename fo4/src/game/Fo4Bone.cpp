@@ -33,6 +33,24 @@ namespace hdt
 		m_currentTransform = convertNi(m_node->world);
 
 		auto newScale = m_currentTransform.getScale();
+
+		// Fallout 4: a node's world scale can read 0 (or near it) for a frame. FSMP rescales the bone's mass,
+		// inertia and centre-of-mass offset by old/new scale cubed and to the fifth, so one such frame leaves the
+		// body with infinite or near-zero mass for good (a reset doesn't undo it): run of 11 December 2026 showed
+		// bones flung to 1e28 units while moving 1 unit/s, and the same bones rejected again after every reset.
+		// A scale change that is non-finite, near 0, or more than 5x either way in one frame is ignored: the bone
+		// keeps its previous scale.
+		// A big but finite jump that holds for kScaleJumpFrames reads in a row is real (an actor rescaled) and taken.
+		const bool unusable = !std::isfinite(newScale) || newScale < kMinScale;
+		const bool jump = newScale > oldScale * 5.0f || newScale * 5.0f < oldScale;
+		if (oldScale > 0.0f && (unusable || (jump && ++m_scaleJumpReads < kScaleJumpFrames))) {
+			NoteBadScale(newScale, oldScale);
+			newScale = oldScale;
+			m_currentTransform.setScale(oldScale);
+		} else {
+			m_scaleJumpReads = 0;
+		}
+
 		auto current = m_rig.getWorldTransform();
 		auto isStaticOrKinematic = m_rig.isStaticOrKinematicObject();
 		auto scaleChanged = !btFuzzyZero(newScale - oldScale);
@@ -114,6 +132,18 @@ namespace hdt
 		bool g_explosion = false;
 		float g_maxDistance = 0.0f;
 		std::string g_maxDistanceBone;
+		std::uint32_t g_badScales = 0;  // since the last write report
+		std::uint32_t g_staleNodes = 0;
+	}
+
+	void Fo4Bone::NoteBadScale(float a_new, float a_old)
+	{
+		++g_badScales;
+		if (!m_reportedBadScale) {
+			m_reportedBadScale = true;
+			logger::warn("Bone {}: its node's scale jumped from {:.3f} to {}; ignored (kept {:.3f}) so its mass isn't rescaled (reported once per bone)",
+				m_name.c_str(), a_old, a_new, a_old);
+		}
 	}
 
 	bool Fo4Bone::s_worldOnly = false;
@@ -134,7 +164,15 @@ namespace hdt
 		if (g_rejectedWrites) {
 			report += std::format("; {} bad simulated bone pose(s) rejected", g_rejectedWrites);
 		}
+		if (g_badScales) {
+			report += std::format("; {} bad bone scale(s) ignored", g_badScales);
+		}
+		if (g_staleNodes) {
+			report += std::format("; {} write(s) skipped on bones the game left far from their parent", g_staleNodes);
+		}
 		g_rejectedWrites = 0;
+		g_badScales = 0;
+		g_staleNodes = 0;
 		g_maxDistance = 0.0f;
 		g_maxDistanceBone.clear();
 		return report;
@@ -151,6 +189,18 @@ namespace hdt
 			const auto& p = m_node->parent->world.translate;
 			const btVector3 parentPos(p.x, p.y, p.z);
 			const float distance = Finite(transform) ? (transform.getOrigin() - parentPos).length() : -1.0f;
+			if (distance > kMaxDistanceFromParent) {
+				// Fallout 4 (11 December 2026): if the bone's node itself (the pose the game gave it, not yet
+				// overwritten this frame) is as far from its parent, the physics didn't explode: the game hasn't
+				// updated this actor's bones (seen on distant NPCs, every body bone ~550 units off together). Skip
+				// the write and reset quietly; counting it as an explosion only got such NPCs reset and quarantined.
+				const auto& n = m_node->world.translate;
+				if ((btVector3(n.x, n.y, n.z) - parentPos).length() > kMaxDistanceFromParent) {
+					++g_staleNodes;
+					readTransform(RESET_PHYSICS);
+					return;
+				}
+			}
 			if (distance < 0.0f || distance > kMaxDistanceFromParent) {
 				++g_rejectedWrites;
 				g_explosion = true;
