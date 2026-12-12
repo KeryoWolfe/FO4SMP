@@ -128,6 +128,7 @@ namespace FO4SMP
 				body->setLinearVelocity(lv);
 				body->setAngularVelocity(av);
 				++_limitedMoves;
+				NoteLimited(body, false, std::isfinite(speed) ? speed : -1.0f);
 			}
 		}
 
@@ -165,7 +166,18 @@ namespace FO4SMP
 			body->setWorldTransform(t);
 			body->setInterpolationWorldTransform(t);
 			++_limitedMoves;
+			NoteLimited(body, true, finite ? distance / a_timeStep : -1.0f);
 		}
+	}
+
+	// Diagnostic (12 December 2026): which bones the motion limit catches, and how. "speed" is the bone's own velocity
+	// (from joints and contact impulses); "push" is a substep move beyond it, i.e. the solver's overlap push.
+	void PhysicsWorld::NoteLimited(btRigidBody* a_body, bool a_push, float a_speed)
+	{
+		auto* bone = static_cast<hdt::SkinnedMeshBone*>(a_body->getUserPointer());
+		auto& tally = _limitedBones[bone ? std::string(bone->m_name.c_str()) : std::string("?")];
+		++(a_push ? tally.push : tally.speed);
+		tally.maxSpeed = a_speed < 0.0f ? std::numeric_limits<float>::infinity() : std::max(tally.maxSpeed, a_speed);
 	}
 
 	std::string PhysicsWorld::TakeLoadReport()
@@ -175,7 +187,15 @@ namespace FO4SMP
 			m_systems.size(), m_collisionObjects.size(), double(_loadManifolds) / steps, double(_loadContacts) / steps);
 		if (_limitedMoves) {
 			out += std::format("; {} simulated bone move(s) slowed to the limit", _limitedMoves);
+			std::vector<std::pair<std::string, LimitTally>> top(_limitedBones.begin(), _limitedBones.end());
+			std::sort(top.begin(), top.end(), [](const auto& a, const auto& b) { return a.second.speed + a.second.push > b.second.speed + b.second.push; });
+			out += ", most:";
+			for (std::size_t i = 0; i < top.size() && i < 6; ++i) {
+				out += std::format(" {} {} (speed {}, push {}, fastest {:.0f} units/s);", top[i].first, top[i].second.speed + top[i].second.push,
+					top[i].second.speed, top[i].second.push, top[i].second.maxSpeed);
+			}
 		}
+		_limitedBones.clear();
 		_loadSubsteps = _loadManifolds = _loadContacts = 0;
 		_limitedMoves = 0;
 		return out;

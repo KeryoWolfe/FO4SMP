@@ -2,6 +2,9 @@
 
 #include "hdtSkinnedMesh/hdtSkinnedMeshWorld.h"
 
+#include <string>
+#include <unordered_map>
+
 namespace hdt
 {
 	struct GlobalConfig;
@@ -66,6 +69,14 @@ namespace FO4SMP
 		static constexpr float kMaxBoneSpin = 200.0f;    // rad/s
 		std::vector<btTransform> _substepStart;          // m_nonStaticRigidBodies' transforms before the solve
 		std::uint32_t _limitedMoves = 0;                 // since the last load report
+		struct LimitTally
+		{
+			std::uint32_t speed = 0;
+			std::uint32_t push = 0;
+			float maxSpeed = 0.0f;
+		};
+		std::unordered_map<std::string, LimitTally> _limitedBones;  // since the last load report, by bone name
+		void NoteLimited(btRigidBody* a_body, bool a_push, float a_speed);
 
 		struct PairStats
 		{
