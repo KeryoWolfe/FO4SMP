@@ -48,6 +48,12 @@ namespace hdt
 
 		// Fallout 4: the skeleton's last position, to reset on a jump (door, fast travel, teleport) as FSMP does on loading.
 		btVector3 m_lastRootPos{ 0, 0, 0 };
+
+		// Fallout 4: Root, the feet and the pelvis of the skeleton, looked up once, for the ground plane check
+		// (PhysicsWorld::UpdateGroundPlanes). Empty until looked up; any of them may stay null.
+		bool m_groundNodesLooked = false;
+		RE::NiPointer<RE::NiNode> m_groundRoot;
+		std::vector<RE::NiPointer<RE::NiNode>> m_groundLow;
 	};
 
 	class XMLReader;

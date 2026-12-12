@@ -19,7 +19,7 @@ namespace hdt
 	bool Fo4Body::canCollideWith(const SkinnedMeshBody* rhs) const
 	{
 		auto body = (Fo4Body*)rhs;
-		if (m_disabled || body->m_disabled)
+		if (m_disabled || body->m_disabled || m_groundOff || body->m_groundOff)
 			return false;
 
 		switch (m_shared) {

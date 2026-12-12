@@ -4,6 +4,7 @@
 
 #include "GlobalConfig.h"
 #include "game/Fo4ConvertNi.h"
+#include "game/Fo4NiUtils.h"
 #include "game/Fo4Settings.h"
 #include "game/Fo4System.h"
 #include "hdtSkinnedMesh/hdtSkinnedMeshBone.h"
@@ -176,8 +177,12 @@ namespace FO4SMP
 		if (_limitedMoves) {
 			out += std::format("; {} simulated bone move(s) slowed to the limit", _limitedMoves);
 		}
+		if (_groundToggles) {
+			out += std::format("; ground planes switched {} time(s) (off while a body is below its Root)", _groundToggles);
+		}
 		_loadSubsteps = _loadManifolds = _loadContacts = 0;
 		_limitedMoves = 0;
+		_groundToggles = 0;
 		return out;
 	}
 
@@ -278,6 +283,7 @@ namespace FO4SMP
 		_stepPairs.clear();
 		readTransform(remainingTimeStep);
 		UpdateActiveState();
+		UpdateGroundPlanes();
 		const auto offset = ApplyTranslationOffset();
 		stepSimulation(remainingTimeStep, 0, tick);
 		if (logger::Verbose()) {
@@ -382,6 +388,59 @@ namespace FO4SMP
 
 	// FSMP: per skeleton, a body with a disable tag is off when another body carries that tag; among bodies
 	// sharing a disable tag, only the highest priority stays on.
+	// 12 December 2026: a body's ground plane is a square on Root, which is at the feet only while the actor stands on
+	// what it stands on. Furniture animations put Root on the furniture and lower the body from there (4Stim's table
+	// scene: Root on the tabletop, the player's chest 180 units below it), so the square cut through both bodies and
+	// flung breasts, pecs and penis through it (thousands of "Root(k)" contacts, bones thrown up to 250 units).
+	// While the feet or pelvis are well below Root, the square is off; back on once they are near it again.
+	void PhysicsWorld::UpdateGroundPlanes()
+	{
+		constexpr float kOffBelow = 15.0f;  // game units below Root
+		constexpr float kOnBelow = 8.0f;
+		for (auto& i : m_systems) {
+			auto* system = static_cast<hdt::Fo4System*>(i.get());
+			bool hasGround = false;
+			for (auto& mesh : system->meshes()) {
+				hasGround |= mesh && static_cast<hdt::Fo4Body*>(mesh.get())->m_isGround;
+			}
+			if (!hasGround || !system->m_skeleton) {
+				continue;
+			}
+			if (!system->m_groundNodesLooked) {
+				system->m_groundNodesLooked = true;
+				system->m_groundRoot = RE::NiPointer<RE::NiNode>(hdt::fo4::findNode(system->m_skeleton.get(), RE::BSFixedString("Root")));
+				for (const char* name : { "LLeg_Foot", "RLeg_Foot", "Pelvis" }) {
+					if (auto* node = hdt::fo4::findNode(system->m_skeleton.get(), RE::BSFixedString(name))) {
+						system->m_groundLow.push_back(RE::NiPointer<RE::NiNode>(node));
+					}
+				}
+			}
+			if (!system->m_groundRoot || system->m_groundLow.empty()) {
+				continue;
+			}
+			float lowest = std::numeric_limits<float>::max();
+			for (const auto& node : system->m_groundLow) {
+				lowest = std::min(lowest, node->world.translate.z);
+			}
+			const float below = system->m_groundRoot->world.translate.z - lowest;
+			for (auto& mesh : system->meshes()) {
+				auto* body = static_cast<hdt::Fo4Body*>(mesh.get());
+				if (!body || !body->m_isGround) {
+					continue;
+				}
+				const bool off = body->m_groundOff ? below > kOnBelow : below > kOffBelow;
+				if (off != body->m_groundOff) {
+					body->m_groundOff = off;
+					++_groundToggles;
+					if (logger::Verbose()) {
+						logger::info("Ground plane {} on skeleton {:p}: {} (feet/pelvis {:.0f} units below Root)", body->m_name.c_str(),
+							static_cast<const void*>(system->m_skeleton.get()), off ? "off" : "back on", below);
+					}
+				}
+			}
+		}
+	}
+
 	void PhysicsWorld::UpdateActiveState()
 	{
 		struct Group

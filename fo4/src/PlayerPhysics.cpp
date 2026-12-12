@@ -1477,6 +1477,7 @@ namespace FO4SMP::PlayerPhysics
 					for (const auto& tag : body->m_tags) {
 						ground |= lower(tag.c_str()).find("ground") != std::string::npos;
 					}
+					body->m_isGround = ground;
 					if (ground && body->m_shared == hdt::Fo4Body::SharedType::SHARED_PUBLIC) {
 						body->m_shared = hdt::Fo4Body::SharedType::SHARED_INTERNAL;
 						if (Verbose()) logger::info("{}: collision body {} is a ground plane; it collides with this actor only", Label(), body->m_name.c_str());

@@ -54,6 +54,8 @@ namespace FO4SMP
 		btVector3 ApplyTranslationOffset();
 		void RestoreTranslationOffset(const btVector3& a_offset);
 		void UpdateActiveState();
+		void UpdateGroundPlanes();
+		std::uint32_t _groundToggles = 0;  // since the last load report
 
 		// Counts FSMP's contacts before they are solved (they are rebuilt and cleared every substep).
 		void solveConstraints(btContactSolverInfo& a_solverInfo) override;
