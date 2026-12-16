@@ -3,6 +3,7 @@
 
 #include "Fo4Bone.h"
 
+#include "Fo4NiUtils.h"  // Compose
 #include "hdtSkinnedMesh/hdtSkinnedMeshWorld.h"  // RESET_PHYSICS
 
 #include <cmath>
@@ -196,6 +197,12 @@ namespace hdt
 				// the write and reset quietly; counting it as an explosion only got such NPCs reset and quarantined.
 				const auto& n = m_node->world.translate;
 				if ((btVector3(n.x, n.y, n.z) - parentPos).length() > kMaxDistanceFromParent) {
+					// 16 December 2026: put the node back where its local transform puts it under its parent before the
+					// reset. Face bones are 4SMP's own nodes, outside the scene graph: the game never updates them, so
+					// one that fell behind (its actor moved far in a frame) stayed there, skipped and reset onto the
+					// same spot every frame while the head moved on (Buttons' face stretched away; 10 bones x 519
+					// frames skipped). For a node the game does update this is what it would compute anyway.
+					m_node->world = fo4::Compose(m_node->parent->world, m_node->local);
 					++g_staleNodes;
 					readTransform(RESET_PHYSICS);
 					return;
