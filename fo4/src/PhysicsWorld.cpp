@@ -125,10 +125,10 @@ namespace FO4SMP
 				changed = true;
 			}
 			if (changed) {
+				NoteLimited(body, false, std::isfinite(speed) && std::isfinite(spin) ? speed : -1.0f);  // before, so a report sees it
 				body->setLinearVelocity(lv);
 				body->setAngularVelocity(av);
 				++_limitedMoves;
-				NoteLimited(body, false, std::isfinite(speed) ? speed : -1.0f);
 			}
 		}
 
@@ -175,9 +175,49 @@ namespace FO4SMP
 	void PhysicsWorld::NoteLimited(btRigidBody* a_body, bool a_push, float a_speed)
 	{
 		auto* bone = static_cast<hdt::SkinnedMeshBone*>(a_body->getUserPointer());
+		if (a_speed < 0.0f) {
+			ReportNonFinite(a_body, a_push);
+		}
 		auto& tally = _limitedBones[bone ? std::string(bone->m_name.c_str()) : std::string("?")];
 		++(a_push ? tally.push : tally.speed);
 		tally.maxSpeed = a_speed < 0.0f ? std::numeric_limits<float>::infinity() : std::max(tally.maxSpeed, a_speed);
+	}
+
+	// Diagnostic (16 December 2026): a non-finite velocity can only come from a division by (near) zero in the solver, so
+	// one joint or body is degenerate. The first times it happens (up to 40 per session), log the body and every joint it
+	// is in: the other body, whether it is animated, both bodies' inverse mass and inertia, and the joint's impulse.
+	void PhysicsWorld::ReportNonFinite(btRigidBody* a_body, bool a_push)
+	{
+		static int s_reports = 0;
+		if (s_reports >= 40) {
+			return;
+		}
+		++s_reports;
+		auto name = [](const btRigidBody* a_rb) {
+			auto* b = a_rb ? static_cast<hdt::SkinnedMeshBone*>(a_rb->getUserPointer()) : nullptr;
+			return b ? std::string(b->m_name.c_str()) : std::string("?");
+		};
+		auto state = [&](const btRigidBody* a_rb) {
+			const auto& ii = a_rb->getInvInertiaDiagLocal();
+			const auto& o = a_rb->getWorldTransform().getOrigin();
+			const auto& v = a_rb->getLinearVelocity();
+			return std::format("{}{} inv mass {:g}, inv inertia ({:g}, {:g}, {:g}), at ({:.1f}, {:.1f}, {:.1f}), speed {:g}", name(a_rb),
+				a_rb->isStaticOrKinematicObject() ? "(k)" : "", a_rb->getInvMass(), ii.x(), ii.y(), ii.z(), o.x(), o.y(), o.z(), v.length());
+		};
+		std::string joints;
+		int count = 0;
+		for (int i = 0; i < m_constraints.size(); ++i) {
+			const auto* c = m_constraints[i];
+			const bool a = &c->getRigidBodyA() == a_body;
+			if (!a && &c->getRigidBodyB() != a_body) {
+				continue;
+			}
+			const auto& other = a ? c->getRigidBodyB() : c->getRigidBodyA();
+			joints += std::format(" [joint type {} {}, impulse {:g}, other: {}]", static_cast<int>(c->getConstraintType()),
+				c->isEnabled() ? "on" : "OFF", c->getAppliedImpulse(), state(&other));
+			++count;
+		}
+		logger::warn("Non-finite {} on {}; {} joint(s):{}", a_push ? "move" : "velocity", state(a_body), count, joints);
 	}
 
 	std::string PhysicsWorld::TakeLoadReport()

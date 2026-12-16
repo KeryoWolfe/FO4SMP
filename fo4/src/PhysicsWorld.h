@@ -77,6 +77,7 @@ namespace FO4SMP
 		};
 		std::unordered_map<std::string, LimitTally> _limitedBones;  // since the last load report, by bone name
 		void NoteLimited(btRigidBody* a_body, bool a_push, float a_speed);
+		void ReportNonFinite(btRigidBody* a_body, bool a_push);
 
 		struct PairStats
 		{
