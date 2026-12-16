@@ -24,6 +24,9 @@ namespace FO4SMP::PlayerPhysics
 	// smp.maximumActiveSkeletons: the player plus up to this many minus one NPCs.
 	void SetMaxActive(int a_maxActive);
 
+	// smp.skipDeadActors: dead NPCs are only placed, not simulated.
+	void SetSkipDeadActors(bool a_skip);
+
 	// Times the simulated bones were all put back on their rest pose after an explosion, since the last call.
 	std::uint32_t TakeSystemResets();
 

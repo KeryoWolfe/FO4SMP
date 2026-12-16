@@ -87,6 +87,7 @@ namespace
 			logger::info("Physics world: one empty step took {:.3f} ms", ms);
 			g_worldOK = true;
 			FO4SMP::PlayerPhysics::SetMaxActive(config.maximumActiveSkeletons);
+			FO4SMP::PlayerPhysics::SetSkipDeadActors(config.skipDeadActors);
 			FO4SMP::FrameHook::EnableStepping(defaults);
 		} catch (const std::exception& e) {
 			logger::critical("Physics world could not start: {}", e.what());

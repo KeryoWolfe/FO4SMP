@@ -253,6 +253,29 @@ namespace FO4SMP::AttachHook
 		return loaded ? *reinterpret_cast<RE::NiAVObject* const*>(loaded + 0x08) : nullptr;
 	}
 
+	// 16 December 2026, for smp.skipDeadActors. The game's Workshop::IsDeadActor (ID 402908 OG / 2195052 NG and AE)
+	// is the same code in the owner's 1.10.163 and 1.11.240 executables: form type byte at +0x1A is 0x41 (an actor),
+	// then the reference's vtable slot 0xC0 (+0x600, TESObjectREFR::IsDead in CommonLibF4) with true. Done the same
+	// way here, without that function's workshop checks.
+	bool IsDeadActor(std::uint32_t a_handle)
+	{
+		if (!a_handle) {
+			return false;
+		}
+		static REL::Relocation<Lookup_t*> lookup{ Offsets::LookupREFRByHandle };
+		RE::NiPointer<RE::TESObjectREFR> ref;
+		if (!lookup(a_handle, ref) || !ref) {
+			return false;
+		}
+		const auto* raw = reinterpret_cast<const std::uint8_t*>(ref.get());
+		if (raw[0x1A] != 0x41) {
+			return false;
+		}
+		using IsDead_t = bool (*)(RE::TESObjectREFR*, bool);
+		const auto* vtable = *reinterpret_cast<IsDead_t* const*>(ref.get());
+		return vtable[0xC0](ref.get(), true);
+	}
+
 	bool FindByAttachedNode(RE::NiAVObject* a_node, Attach& a_out)
 	{
 		std::scoped_lock guard{ g_lock };

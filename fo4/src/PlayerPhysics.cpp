@@ -125,6 +125,7 @@ namespace FO4SMP::PlayerPhysics
 
 		// Milestone 5: settings (MCM).
 		bool g_npcPhysics = true;
+		bool g_skipDeadActors = false;  // smp.skipDeadActors
 		bool g_facePhysics = true;
 		bool g_cullOffscreen = true;
 		bool g_faceEditing = false;  // LooksMenu (character creation, barber, surgeon, LooksMenu mod) is open
@@ -2187,7 +2188,16 @@ namespace FO4SMP::PlayerPhysics
 					// every few seconds (110 swaps to placed in 25 minutes), each rebuild restarting their physics. A newly
 					// chosen NPC now keeps physics for kNpcMinHoldSeconds while it stays in range.
 					const bool held = active && a_now - it->second.simulatedSince < Seconds(kNpcMinHoldSeconds);
-					if (g_npcPhysics && !g_quarantined.contains(a.formID) && !g_unsimulatable.contains(a.formID) && g_maxActive > 1 && d <= g_npcDistance + (active ? kNpcKeepBonus : 0.0f)) {
+					// smp.skipDeadActors (16 December 2026): corpses' penis chains exploded over and over, with
+					// collisions off too. A dead NPC within reach is only placed, so its body keeps its shape.
+					const bool dead = g_skipDeadActors && AttachHook::IsDeadActor(a.handle);
+					if (dead) {
+						static std::unordered_set<std::uint32_t> s_deadReported;
+						if (s_deadReported.size() < 400 && s_deadReported.insert(a.formID).second) {
+							logger::info("NPC {:08X} physics: dead; only placed (smp.skipDeadActors)", a.formID);
+						}
+					}
+					if (!dead && g_npcPhysics && !g_quarantined.contains(a.formID) && !g_unsimulatable.contains(a.formID) && g_maxActive > 1 && d <= g_npcDistance + (active ? kNpcKeepBonus : 0.0f)) {
 						simulate.push_back({ held ? -1.0f : active ? std::max(0.0f, d - kNpcKeepBonus) : d, d, &a });
 					} else if (d <= kPlaceDistance) {
 						place.push_back({ d, d, &a });
@@ -2267,6 +2277,12 @@ namespace FO4SMP::PlayerPhysics
 				}
 			}
 		}
+	}
+
+	void SetSkipDeadActors(bool a_skip)
+	{
+		std::scoped_lock lock(Lock());
+		g_skipDeadActors = a_skip;
 	}
 
 	void SetMaxActive(int a_maxActive)

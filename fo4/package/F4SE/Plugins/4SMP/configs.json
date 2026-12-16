@@ -15,7 +15,7 @@
     "budgetMs": 3.0,
     "sampleSize": 1,
     "disable1stPersonViewPhysics": true,
-    "skipDeadActors": false,
+    "skipDeadActors": true,
     "minScreenSizePercent": 0.0
   },
   "solver": {

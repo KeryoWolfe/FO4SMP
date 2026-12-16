@@ -53,4 +53,7 @@ namespace FO4SMP::AttachHook
 	// Resolves an ObjectRefHandle to the actor's loaded 3D root (TESObjectREFR::loadedData->data3D); nullptr
 	// if the handle is stale or nothing is loaded. Main thread.
 	RE::NiAVObject* Loaded3D(std::uint32_t a_handle);
+
+	// True if the handle's reference is an actor and dead (TESObjectREFR::IsDead(true), vtable slot 0xC0).
+	bool IsDeadActor(std::uint32_t a_handle);
 }
