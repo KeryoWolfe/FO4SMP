@@ -168,6 +168,58 @@ namespace FO4SMP
 			++_limitedMoves;
 			NoteLimited(body, true, finite ? distance / a_timeStep : -1.0f);
 		}
+
+		ApplyLeash();
+	}
+
+	// Leash (17 December 2026): no joint stretches more than kLeash units past the distance its two bones had when it was
+	// first seen (built, at rest). The joints themselves allow a fraction of a unit (TWB's linear limits are 0.05-0.2),
+	// so anything past that is the solver failing. Seen in a 4Stim scene: a breast bone pinched between the partner's
+	// arm and chest, both animated, was thrown out and reset every few frames; the skin flicked out as a long sheet in a
+	// new direction each time (owner's video, 17 Dec). The simulated end is pulled back onto the leash (both halfway if
+	// both are simulated) and loses its velocity away from the other.
+	void PhysicsWorld::ApplyLeash()
+	{
+		std::unordered_map<const btTypedConstraint*, LeashRest> seen;
+		seen.reserve(m_constraints.size());
+		for (int i = 0; i < m_constraints.size(); ++i) {
+			const auto* c = m_constraints[i];
+			auto& a = const_cast<btRigidBody&>(c->getRigidBodyA());
+			auto& b = const_cast<btRigidBody&>(c->getRigidBodyB());
+			const bool aFree = !a.isStaticOrKinematicObject();
+			const bool bFree = !b.isStaticOrKinematicObject();
+			const btVector3 d = a.getWorldTransform().getOrigin() - b.getWorldTransform().getOrigin();
+			const float length = d.length();
+			const auto known = _leashRest.find(c);
+			const bool same = known != _leashRest.end() && known->second.a == &a && known->second.b == &b;  // not a reused address
+			const float rest = same ? known->second.length : length;
+			seen.emplace(c, LeashRest{ &a, &b, rest });
+			if (!c->isEnabled() || (!aFree && !bFree) || !std::isfinite(length) || length <= rest + kLeash || length <= 0.0f) {
+				continue;
+			}
+			const btVector3 dir = d / length;  // from B to A
+			const float excess = length - (rest + kLeash);
+			auto pull = [&](btRigidBody& a_body, const btVector3& a_away, float a_share) {
+				auto t = a_body.getWorldTransform();
+				t.setOrigin(t.getOrigin() - a_away * (excess * a_share));
+				a_body.setWorldTransform(t);
+				a_body.setInterpolationWorldTransform(t);
+				auto v = a_body.getLinearVelocity();
+				const float outward = v.dot(a_away);
+				if (outward > 0.0f) {
+					a_body.setLinearVelocity(v - a_away * outward);
+				}
+			};
+			const float share = aFree && bFree ? 0.5f : 1.0f;
+			if (aFree) {
+				pull(a, dir, share);
+			}
+			if (bFree) {
+				pull(b, -dir, share);
+			}
+			++_leashed;
+		}
+		_leashRest.swap(seen);  // joints gone since are dropped; new ones keep the length they were first seen at
 	}
 
 	// Diagnostic (12 December 2026): which bones the motion limit catches, and how. "speed" is the bone's own velocity
@@ -188,15 +240,16 @@ namespace FO4SMP
 	// is in: the other body, whether it is animated, both bodies' inverse mass and inertia, and the joint's impulse.
 	void PhysicsWorld::ReportNonFinite(btRigidBody* a_body, bool a_push)
 	{
-		static int s_reports = 0;
-		if (s_reports >= 40) {
-			return;
-		}
-		++s_reports;
 		auto name = [](const btRigidBody* a_rb) {
 			auto* b = a_rb ? static_cast<hdt::SkinnedMeshBone*>(a_rb->getUserPointer()) : nullptr;
 			return b ? std::string(b->m_name.c_str()) : std::string("?");
 		};
+		// Once per bone name, so a scene late in a session still gets its reports (17 December 2026: a session-wide cap
+		// of 40 was spent before the scene started).
+		static std::unordered_set<std::string> s_reported;
+		if (s_reported.size() >= 200 || !s_reported.insert(name(a_body)).second) {
+			return;
+		}
 		auto state = [&](const btRigidBody* a_rb) {
 			const auto& ii = a_rb->getInvInertiaDiagLocal();
 			const auto& o = a_rb->getWorldTransform().getOrigin();
@@ -236,6 +289,10 @@ namespace FO4SMP
 			}
 		}
 		_limitedBones.clear();
+		if (_leashed) {
+			out += std::format("; {} joint(s) pulled back onto the leash", _leashed);
+		}
+		_leashed = 0;
 		_loadSubsteps = _loadManifolds = _loadContacts = 0;
 		_limitedMoves = 0;
 		return out;

@@ -4,6 +4,7 @@
 
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace hdt
 {
@@ -78,6 +79,17 @@ namespace FO4SMP
 		std::unordered_map<std::string, LimitTally> _limitedBones;  // since the last load report, by bone name
 		void NoteLimited(btRigidBody* a_body, bool a_push, float a_speed);
 		void ReportNonFinite(btRigidBody* a_body, bool a_push);
+
+		void ApplyLeash();
+		static constexpr float kLeash = 6.0f;  // game units a joint may stretch past its rest length
+		struct LeashRest
+		{
+			const btRigidBody* a;
+			const btRigidBody* b;
+			float length;
+		};
+		std::unordered_map<const btTypedConstraint*, LeashRest> _leashRest;  // each joint's length when first seen
+		std::uint32_t _leashed = 0;  // since the last load report
 
 		struct PairStats
 		{
