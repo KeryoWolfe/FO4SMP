@@ -14,6 +14,8 @@
 #include "Patterns/hdtXmlPatternExpander.h"
 #include "XmlReader.h"
 
+#include <set>
+
 // F16C isn't supported on super old processors. AVX2+ (AVX processors can have it, but not guaranteed)
 #if defined(__AVX2__) || defined(__AVX512F__)
 #	include <immintrin.h>
@@ -1562,6 +1564,29 @@ namespace hdt
 				rotMotor->m_stopCFM = cinfo.stopCFM;
 			}
 		}
+		// Fallout 4 (16 December 2026): no spring on a locked axis (lower limit == upper limit). The lock holds the axis
+		// exactly; a spring there can't move it and only fights the lock. A-Body's PenisConst locks the forward axis at
+		// 0.3 with a 999/999 spring pulling to 0 (PenisConstOffset locks every axis the same way), and the penis chain's
+		// velocities ran away inside a single step (1e18, then infinite) with masses, joints and positions all sound.
+		int lockedSprings = 0;
+		for (int i = 0; i < 3; ++i) {
+			if (cinfo.linearLowerLimit[i] == cinfo.linearUpperLimit[i] && constraint->getTranslationalLimitMotor()->m_enableSpring[i]) {
+				constraint->enableSpring(i, false);
+				++lockedSprings;
+			}
+			if (cinfo.angularLowerLimit[i] == cinfo.angularUpperLimit[i] && constraint->getRotationalLimitMotor(i)->m_enableSpring) {
+				constraint->enableSpring(i + 3, false);
+				++lockedSprings;
+			}
+		}
+		if (lockedSprings) {
+			static std::set<std::string> s_reported;
+			const std::string label = clsname.empty() ? std::string("(default)") : clsname;
+			if (s_reported.size() < 200 && s_reported.insert(label).second) {
+				logger::debug("Constraint template '{}': spring off on {} locked axis/axes (lower limit = upper limit)", label, lockedSprings);
+			}
+		}
+
 		constraint->getTranslationalLimitMotor()->m_bounce = cinfo.linearBounce;
 		constraint->getRotationalLimitMotor(0)->m_bounce = cinfo.angularBounce[0];
 		constraint->getRotationalLimitMotor(1)->m_bounce = cinfo.angularBounce[1];
