@@ -24,6 +24,13 @@ namespace hdt
 		// back harder the deeper it goes, so a bone squeezed by an animated arm settles instead of being thrown.
 		static inline float softContactFrequency = 0.0f;
 
+		// Fallout 4 port (17 December 2026): a contact with an animated bone of this name (A-Body's and TWB's floor
+		// square, VirtualGround, is weighted to Root alone) is dropped when the simulated bone's centre is more than
+		// groundBelowTolerance under that bone: the square is one-sided and pushes up, so a bone that sitting on the
+		// ground had put under it was launched up through it when the actor stood. Empty name: off (FSMP).
+		static inline const char* groundBoneName = nullptr;
+		static inline float groundBelowTolerance = 2.0f;
+
 		// Note: It's possible to exceed this with complex outfits, which is why we cap it.
 		// We don't want to stress a simulation island too much!
 		static const int MaxCollisionCount = 512;

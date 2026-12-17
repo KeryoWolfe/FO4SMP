@@ -34,6 +34,8 @@ namespace FO4SMP
 		// (about 3 Hz), critically damped: a bone resting on an animated body part under gravity sinks about
 		// 686 / 20^2 = 1.7 units into it, and one squeezed by an animated arm settles into the squeeze.
 		hdt::SkinnedMeshAlgorithm::softContactFrequency = 20.0f;
+		// The floor square (VirtualGround, on Root) leaves bones already under it alone (17 December 2026).
+		hdt::SkinnedMeshAlgorithm::groundBoneName = "Root";
 	}
 
 	void PhysicsWorld::solveConstraints(btContactSolverInfo& a_solverInfo)

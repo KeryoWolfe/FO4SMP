@@ -1,4 +1,6 @@
 #include "hdtSkinnedMeshAlgorithm.h"
+
+#include <cstring>
 #include "hdtCollider.h"
 #include <tbb/task_arena.h>
 
@@ -477,6 +479,17 @@ namespace hdt
 			newPt.m_combinedFriction = rb0->m_rig.getFriction() * rb1->m_rig.getFriction();
 			newPt.m_combinedRestitution = rb0->m_rig.getRestitution() * rb1->m_rig.getRestitution();
 			newPt.m_combinedRollingFriction = rb0->m_rig.getRollingFriction() * rb1->m_rig.getRollingFriction();
+
+			// Fallout 4 port: a simulated bone under the floor square isn't pushed up through it (see groundBoneName).
+			if (groundBoneName && body0->m_skinnedBones[i].isKinematic != body1->m_skinnedBones[j].isKinematic) {
+				const bool firstAnimated = body0->m_skinnedBones[i].isKinematic;
+				const auto* animated = firstAnimated ? rb0 : rb1;
+				const auto* simulated = firstAnimated ? rb1 : rb0;
+				if (std::strcmp(animated->m_name.c_str(), groundBoneName) == 0 &&
+					simulated->m_rig.getWorldTransform().getOrigin().z() < animated->m_rig.getWorldTransform().getOrigin().z() - groundBelowTolerance) {
+					continue;
+				}
+			}
 
 			// Fallout 4 port: a soft contact when exactly one side is animated (see softContactFrequency). Hard contacts
 			// can't be met when an animated arm presses a simulated breast into an animated chest: the solver pushes it
