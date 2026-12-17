@@ -478,6 +478,21 @@ namespace hdt
 			newPt.m_combinedRestitution = rb0->m_rig.getRestitution() * rb1->m_rig.getRestitution();
 			newPt.m_combinedRollingFriction = rb0->m_rig.getRollingFriction() * rb1->m_rig.getRollingFriction();
 
+			// Fallout 4 port: a soft contact when exactly one side is animated (see softContactFrequency). Hard contacts
+			// can't be met when an animated arm presses a simulated breast into an animated chest: the solver pushes it
+			// out of one into the other, harder each pass, and throws it (impulses ~1e22 in the owner's 4Stim scenes).
+			if (softContactFrequency > 0.0f && body0->m_skinnedBones[i].isKinematic != body1->m_skinnedBones[j].isKinematic) {
+				const auto& simulated = body0->m_skinnedBones[i].isKinematic ? rb1->m_rig : rb0->m_rig;
+				const float invMass = simulated.getInvMass();
+				if (invMass > 0.0f) {
+					const float mass = 1.0f / invMass;
+					const float w = softContactFrequency;
+					newPt.m_combinedContactStiffness1 = mass * w * w;
+					newPt.m_combinedContactDamping1 = 2.0f * mass * w;
+					newPt.m_contactPointFlags |= BT_CONTACT_FLAG_CONTACT_STIFFNESS_DAMPING;
+				}
+			}
+
 			auto maniford = dispatcher->getNewManifold(&rb0->m_rig, &rb1->m_rig);
 			maniford->addManifoldPoint(newPt);
 		}

@@ -1,5 +1,7 @@
 #include "PhysicsWorld.h"
 
+#include "hdtSkinnedMesh/hdtSkinnedMeshAlgorithm.h"
+
 #include "hdtSkinnedMesh/hdtDispatcher.h"
 
 #include "GlobalConfig.h"
@@ -27,6 +29,11 @@ namespace FO4SMP
 		solver.m_restitutionVelocityThreshold = 0.2f;
 		solver.m_solverMode = SOLVER_SIMD;
 		solver.m_leastSquaresResidualThreshold = 0.0001f;
+
+		// Soft contacts between simulated and animated bones (17 December 2026; see SkinnedMeshAlgorithm). 20 rad/s
+		// (about 3 Hz), critically damped: a bone resting on an animated body part under gravity sinks about
+		// 686 / 20^2 = 1.7 units into it, and one squeezed by an animated arm settles into the squeeze.
+		hdt::SkinnedMeshAlgorithm::softContactFrequency = 20.0f;
 	}
 
 	void PhysicsWorld::solveConstraints(btContactSolverInfo& a_solverInfo)

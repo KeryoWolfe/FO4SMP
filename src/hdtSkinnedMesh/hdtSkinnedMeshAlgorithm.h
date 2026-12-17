@@ -18,6 +18,12 @@ namespace hdt
 	class SkinnedMeshAlgorithm
 	{
 	public:
+		// Fallout 4 port (17 December 2026): soft contacts between a simulated bone and an animated one. 0 (FSMP's
+		// behaviour) keeps every contact hard. Otherwise such a contact is a spring and damper of this natural
+		// frequency (rad/s), critically damped, scaled by the simulated bone's mass: it may overlap a little and push
+		// back harder the deeper it goes, so a bone squeezed by an animated arm settles instead of being thrown.
+		static inline float softContactFrequency = 0.0f;
+
 		// Note: It's possible to exceed this with complex outfits, which is why we cap it.
 		// We don't want to stress a simulation island too much!
 		static const int MaxCollisionCount = 512;
