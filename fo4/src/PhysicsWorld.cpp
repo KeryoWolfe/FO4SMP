@@ -56,6 +56,11 @@ namespace FO4SMP
 				constraint->setEnabled(false);
 			}
 		}
+		// Which joints are on going into the solve (see RecoverBrokenJoints).
+		_jointsOn.resize(m_constraints.size());
+		for (int i = 0; i < m_constraints.size(); ++i) {
+			_jointsOn[i] = m_constraints[i]->isEnabled();
+		}
 		// Before the solve: split impulse moves bodies during it (see integrateTransforms).
 		_substepStart.resize(m_nonStaticRigidBodies.size());
 		for (int i = 0; i < m_nonStaticRigidBodies.size(); ++i) {
@@ -104,8 +109,57 @@ namespace FO4SMP
 		static_cast<hdt::CollisionDispatcher*>(m_dispatcher1)->clearAllManifold();
 	}
 
+	// 17 December 2026: Bullet switches a joint off when its impulse reaches the breaking threshold, infinite by default,
+	// so a joint whose impulse came out infinite (the solver running away) is switched off for good: its bone hung from
+	// nothing, fell or drifted until the explosion check reset the whole body (owner's log: joints "OFF" at impulse
+	// 3.4e38 on penis and breast chains). Such a joint is switched back on, and its simulated bones, with any bone whose
+	// velocity or pose came out non-finite, go back to where they were before the solve with no velocity: the bone
+	// holds still for one substep instead of flying off and snapping back.
+	void PhysicsWorld::RecoverBrokenJoints()
+	{
+		if (_substepStart.size() != static_cast<std::size_t>(m_nonStaticRigidBodies.size())) {
+			return;
+		}
+		std::unordered_set<const btRigidBody*> restore;
+		if (_jointsOn.size() == static_cast<std::size_t>(m_constraints.size())) {
+			for (int i = 0; i < m_constraints.size(); ++i) {
+				auto* c = m_constraints[i];
+				if (_jointsOn[i] && !c->isEnabled()) {
+					c->setEnabled(true);
+					++_jointsRecovered;
+					restore.insert(&c->getRigidBodyA());
+					restore.insert(&c->getRigidBodyB());
+				}
+			}
+		}
+		auto finite = [](const btVector3& v) { return std::isfinite(v.x()) && std::isfinite(v.y()) && std::isfinite(v.z()); };
+		for (int i = 0; i < m_nonStaticRigidBodies.size(); ++i) {
+			auto* body = m_nonStaticRigidBodies[i];
+			if (body->isStaticOrKinematicObject()) {
+				continue;
+			}
+			const auto& t = body->getWorldTransform();
+			const auto& b = t.getBasis();
+			const bool bad = !finite(body->getLinearVelocity()) || !finite(body->getAngularVelocity()) || !finite(t.getOrigin()) ||
+				!finite(b[0]) || !finite(b[1]) || !finite(b[2]);
+			if (!bad && !restore.contains(body)) {
+				continue;
+			}
+			if (bad) {
+				ReportNonFinite(body, false);  // before the velocity is cleared, so the report sees it
+				++_bonesRestored;
+			}
+			body->setWorldTransform(_substepStart[i]);
+			body->setInterpolationWorldTransform(_substepStart[i]);
+			body->setLinearVelocity(btVector3(0, 0, 0));
+			body->setAngularVelocity(btVector3(0, 0, 0));
+		}
+	}
+
 	void PhysicsWorld::integrateTransforms(btScalar a_timeStep)
 	{
+		RecoverBrokenJoints();
+
 		// Velocities first: a non-finite one is zeroed (FSMP's clamp lets NaN through), a fast one is scaled down.
 		for (int i = 0; i < m_nonStaticRigidBodies.size(); ++i) {
 			auto* body = m_nonStaticRigidBodies[i];
@@ -302,7 +356,13 @@ namespace FO4SMP
 		if (_leashed) {
 			out += std::format("; {} joint(s) pulled back onto the leash", _leashed);
 		}
+		if (_jointsRecovered || _bonesRestored) {
+			out += std::format("; {} broken joint(s) switched back on, {} non-finite bone(s) put back (held for a substep)", _jointsRecovered,
+				_bonesRestored);
+		}
 		_leashed = 0;
+		_jointsRecovered = 0;
+		_bonesRestored = 0;
 		_loadSubsteps = _loadManifolds = _loadContacts = 0;
 		_limitedMoves = 0;
 		return out;
