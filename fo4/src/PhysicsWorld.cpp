@@ -201,7 +201,10 @@ namespace FO4SMP
 			const bool same = known != _leashRest.end() && known->second.a == &a && known->second.b == &b;  // not a reused address
 			const float rest = same ? known->second.length : length;
 			seen.emplace(c, LeashRest{ &a, &b, rest });
-			if (!c->isEnabled() || (!aFree && !bFree) || !std::isfinite(length) || length <= rest + kLeash || length <= 0.0f) {
+			// Past kLeashGiveUp the other end has blown up (17 December 2026: a breast bone was pulled out to 1e21 units
+			// after its partner): leave it to the explosion check, which resets the system.
+			if (!c->isEnabled() || (!aFree && !bFree) || !std::isfinite(length) || length <= rest + kLeash || length <= 0.0f ||
+				length > rest + kLeashGiveUp) {
 				continue;
 			}
 			const btVector3 dir = d / length;  // from B to A

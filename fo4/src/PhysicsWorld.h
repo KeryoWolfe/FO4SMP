@@ -81,7 +81,8 @@ namespace FO4SMP
 		void ReportNonFinite(btRigidBody* a_body, bool a_push);
 
 		void ApplyLeash();
-		static constexpr float kLeash = 6.0f;  // game units a joint may stretch past its rest length
+		static constexpr float kLeash = 6.0f;          // game units a joint may stretch past its rest length
+		static constexpr float kLeashGiveUp = 500.0f;  // past this, an end has exploded: not leashed
 		struct LeashRest
 		{
 			const btRigidBody* a;
