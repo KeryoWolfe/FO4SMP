@@ -142,13 +142,17 @@ namespace FO4SMP
 			}
 			const auto& t = body->getWorldTransform();
 			const auto& b = t.getBasis();
+			// Finite but absurd counts too (17 December 2026: a penis bone at 1e32 units, finite, got through): a speed or
+			// spin no bone reaches, or a move in one solve that only a runaway push makes.
 			const bool bad = !finite(body->getLinearVelocity()) || !finite(body->getAngularVelocity()) || !finite(t.getOrigin()) ||
-				!finite(b[0]) || !finite(b[1]) || !finite(b[2]);
+				!finite(b[0]) || !finite(b[1]) || !finite(b[2]) || body->getLinearVelocity().length2() > kRunawaySpeed * kRunawaySpeed ||
+				body->getAngularVelocity().length2() > kRunawaySpin * kRunawaySpin ||
+				(t.getOrigin() - _substepStart[i].getOrigin()).length2() > kRunawayMove * kRunawayMove;
 			if (!bad && !restore.contains(body)) {
 				continue;
 			}
 			if (bad) {
-				ReportNonFinite(body, false);  // before the velocity is cleared, so the report sees it
+				ReportNonFinite(body, false);  // before the velocity is cleared, so the report sees it (once per bone)
 				++_bonesRestored;
 			}
 			body->setWorldTransform(_substepStart[i]);
