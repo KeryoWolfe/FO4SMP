@@ -1,5 +1,6 @@
 #include "PhysicsWorld.h"
 
+#include "hdtSkinnedMesh/hdtGeneric6DofConstraint.h"
 #include "hdtSkinnedMesh/hdtSkinnedMeshAlgorithm.h"
 
 #include "hdtSkinnedMesh/hdtDispatcher.h"
@@ -122,18 +123,59 @@ namespace FO4SMP
 		if (_substepStart.size() != static_cast<std::size_t>(m_nonStaticRigidBodies.size())) {
 			return;
 		}
-		std::unordered_set<const btRigidBody*> restore;
+		std::unordered_set<const btRigidBody*> broken;
 		if (_jointsOn.size() == static_cast<std::size_t>(m_constraints.size())) {
 			for (int i = 0; i < m_constraints.size(); ++i) {
 				auto* c = m_constraints[i];
 				if (_jointsOn[i] && !c->isEnabled()) {
 					c->setEnabled(true);
 					++_jointsRecovered;
-					restore.insert(&c->getRigidBodyA());
-					restore.insert(&c->getRigidBodyB());
+					broken.insert(&c->getRigidBodyA());
+					broken.insert(&c->getRigidBodyB());
 				}
 			}
 		}
+
+		// Each simulated bone's home: where its joint puts it at rest (A * frameA == B * frameB), from an animated partner,
+		// or along a chain from a partner whose home is known. 17 December 2026: putting a runaway back where it started
+		// the solve locked bones that were already far from their anchor (a thigh bone 600 units off, a breast 2,000):
+		// the joint pulled them home, the big move counted as a runaway, and they were put back out there every substep.
+		std::unordered_map<const btRigidBody*, btTransform> home;
+		for (int pass = 0; pass < 6; ++pass) {
+			bool added = false;
+			for (int i = 0; i < m_constraints.size(); ++i) {
+				auto* joint = dynamic_cast<btGeneric6DofSpring2Constraint*>(m_constraints[i]);
+				if (!joint || !joint->isEnabled()) {
+					continue;
+				}
+				const auto& a = joint->getRigidBodyA();
+				const auto& b = joint->getRigidBodyB();
+				auto known = [&](const btRigidBody& a_rb, btTransform& a_out) {
+					if (a_rb.isStaticOrKinematicObject()) {
+						a_out = a_rb.getWorldTransform();
+						return true;
+					}
+					const auto it = home.find(&a_rb);
+					if (it == home.end()) {
+						return false;
+					}
+					a_out = it->second;
+					return true;
+				};
+				btTransform partner;
+				if (!a.isStaticOrKinematicObject() && !home.contains(&a) && known(b, partner)) {
+					home.emplace(&a, partner * joint->getFrameOffsetB() * joint->getFrameOffsetA().inverse());
+					added = true;
+				} else if (!b.isStaticOrKinematicObject() && !home.contains(&b) && known(a, partner)) {
+					home.emplace(&b, partner * joint->getFrameOffsetA() * joint->getFrameOffsetB().inverse());
+					added = true;
+				}
+			}
+			if (!added) {
+				break;
+			}
+		}
+
 		auto finite = [](const btVector3& v) { return std::isfinite(v.x()) && std::isfinite(v.y()) && std::isfinite(v.z()); };
 		for (int i = 0; i < m_nonStaticRigidBodies.size(); ++i) {
 			auto* body = m_nonStaticRigidBodies[i];
@@ -142,21 +184,23 @@ namespace FO4SMP
 			}
 			const auto& t = body->getWorldTransform();
 			const auto& b = t.getBasis();
-			// Finite but absurd counts too (17 December 2026: a penis bone at 1e32 units, finite, got through): a speed or
-			// spin no bone reaches, or a move in one solve that only a runaway push makes.
+			const auto it = home.find(body);
+			// Non-finite, or finite but absurd (a penis bone at 1e32 units got through a non-finite test): a speed or spin
+			// no bone reaches, or farther from home than any joint allows.
 			const bool bad = !finite(body->getLinearVelocity()) || !finite(body->getAngularVelocity()) || !finite(t.getOrigin()) ||
 				!finite(b[0]) || !finite(b[1]) || !finite(b[2]) || body->getLinearVelocity().length2() > kRunawaySpeed * kRunawaySpeed ||
 				body->getAngularVelocity().length2() > kRunawaySpin * kRunawaySpin ||
-				(t.getOrigin() - _substepStart[i].getOrigin()).length2() > kRunawayMove * kRunawayMove;
-			if (!bad && !restore.contains(body)) {
+				(it != home.end() && (t.getOrigin() - it->second.getOrigin()).length2() > kRunawayMove * kRunawayMove);
+			if (!bad && !broken.contains(body)) {
 				continue;
 			}
 			if (bad) {
 				ReportNonFinite(body, false);  // before the velocity is cleared, so the report sees it (once per bone)
 				++_bonesRestored;
 			}
-			body->setWorldTransform(_substepStart[i]);
-			body->setInterpolationWorldTransform(_substepStart[i]);
+			const btTransform& to = it != home.end() && finite(it->second.getOrigin()) ? it->second : _substepStart[i];
+			body->setWorldTransform(to);
+			body->setInterpolationWorldTransform(to);
 			body->setLinearVelocity(btVector3(0, 0, 0));
 			body->setAngularVelocity(btVector3(0, 0, 0));
 		}
@@ -363,7 +407,7 @@ namespace FO4SMP
 			out += std::format("; {} joint(s) pulled back onto the leash", _leashed);
 		}
 		if (_jointsRecovered || _bonesRestored) {
-			out += std::format("; {} broken joint(s) switched back on, {} non-finite bone(s) put back (held for a substep)", _jointsRecovered,
+			out += std::format("; {} broken joint(s) switched back on, {} runaway bone(s) put back home", _jointsRecovered,
 				_bonesRestored);
 		}
 		_leashed = 0;
