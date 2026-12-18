@@ -136,38 +136,37 @@ namespace FO4SMP
 			}
 		}
 
-		// Each simulated bone's home: where its joint puts it at rest (A * frameA == B * frameB), from an animated partner,
-		// or along a chain from a partner whose home is known. 17 December 2026: putting a runaway back where it started
-		// the solve locked bones that were already far from their anchor (a thigh bone 600 units off, a breast 2,000):
-		// the joint pulled them home, the big move counted as a runaway, and they were put back out there every substep.
-		std::unordered_map<const btRigidBody*, btTransform> home;
-		for (int pass = 0; pass < 6; ++pass) {
+		// Each simulated bone's parent joint, found from the anchor outward: a joint to an animated partner, or along a chain
+		// to a partner already placed. 17 December 2026: putting a runaway back where it started the solve locked bones that
+		// were already far from their anchor; a distance-only check against a home 100 units wide let 20-40 unit breast
+		// flicks through while crouching (owner's video, frame by frame). Now each bone, in that order, is checked against
+		// where its parent joint puts it given the parent's pose this substep (already corrected if it was a runaway): more
+		// than kJointSlack units or kJointTurn radians off is a runaway, and it is put exactly there with no velocity.
+		struct Parent
+		{
+			btRigidBody* body;
+			const btRigidBody* partner;
+			btTransform offset;  // body = partner * offset at rest
+		};
+		std::vector<Parent> order;
+		std::unordered_set<const btRigidBody*> placed;
+		for (int pass = 0; pass < 8; ++pass) {
 			bool added = false;
 			for (int i = 0; i < m_constraints.size(); ++i) {
 				auto* joint = dynamic_cast<btGeneric6DofSpring2Constraint*>(m_constraints[i]);
 				if (!joint || !joint->isEnabled()) {
 					continue;
 				}
-				const auto& a = joint->getRigidBodyA();
-				const auto& b = joint->getRigidBodyB();
-				auto known = [&](const btRigidBody& a_rb, btTransform& a_out) {
-					if (a_rb.isStaticOrKinematicObject()) {
-						a_out = a_rb.getWorldTransform();
-						return true;
-					}
-					const auto it = home.find(&a_rb);
-					if (it == home.end()) {
-						return false;
-					}
-					a_out = it->second;
-					return true;
-				};
-				btTransform partner;
-				if (!a.isStaticOrKinematicObject() && !home.contains(&a) && known(b, partner)) {
-					home.emplace(&a, partner * joint->getFrameOffsetB() * joint->getFrameOffsetA().inverse());
+				auto& a = joint->getRigidBodyA();
+				auto& b = joint->getRigidBodyB();
+				auto anchored = [&](const btRigidBody& a_rb) { return a_rb.isStaticOrKinematicObject() || placed.contains(&a_rb); };
+				if (!a.isStaticOrKinematicObject() && !placed.contains(&a) && anchored(b)) {
+					order.push_back({ &a, &b, joint->getFrameOffsetB() * joint->getFrameOffsetA().inverse() });
+					placed.insert(&a);
 					added = true;
-				} else if (!b.isStaticOrKinematicObject() && !home.contains(&b) && known(a, partner)) {
-					home.emplace(&b, partner * joint->getFrameOffsetA() * joint->getFrameOffsetB().inverse());
+				} else if (!b.isStaticOrKinematicObject() && !placed.contains(&b) && anchored(a)) {
+					order.push_back({ &b, &a, joint->getFrameOffsetA() * joint->getFrameOffsetB().inverse() });
+					placed.insert(&b);
 					added = true;
 				}
 			}
@@ -177,32 +176,60 @@ namespace FO4SMP
 		}
 
 		auto finite = [](const btVector3& v) { return std::isfinite(v.x()) && std::isfinite(v.y()) && std::isfinite(v.z()); };
-		for (int i = 0; i < m_nonStaticRigidBodies.size(); ++i) {
-			auto* body = m_nonStaticRigidBodies[i];
-			if (body->isStaticOrKinematicObject()) {
+		auto valid = [&](const btTransform& t) {
+			const auto& m = t.getBasis();
+			return finite(t.getOrigin()) && finite(m[0]) && finite(m[1]) && finite(m[2]);
+		};
+		auto put = [&](btRigidBody* a_body, const btTransform& a_to) {
+			a_body->setWorldTransform(a_to);
+			a_body->setInterpolationWorldTransform(a_to);
+			a_body->setLinearVelocity(btVector3(0, 0, 0));
+			a_body->setAngularVelocity(btVector3(0, 0, 0));
+		};
+		auto runawayMotion = [&](const btRigidBody* a_body) {
+			return !finite(a_body->getLinearVelocity()) || !finite(a_body->getAngularVelocity()) ||
+				a_body->getLinearVelocity().length2() > kRunawaySpeed * kRunawaySpeed ||
+				a_body->getAngularVelocity().length2() > kRunawaySpin * kRunawaySpin;
+		};
+
+		for (const auto& p : order) {
+			const btTransform& partner = p.partner->getWorldTransform();
+			if (!valid(partner)) {
 				continue;
 			}
-			const auto& t = body->getWorldTransform();
-			const auto& b = t.getBasis();
-			const auto it = home.find(body);
-			// Non-finite, or finite but absurd (a penis bone at 1e32 units got through a non-finite test): a speed or spin
-			// no bone reaches, or farther from home than any joint allows.
-			const bool bad = !finite(body->getLinearVelocity()) || !finite(body->getAngularVelocity()) || !finite(t.getOrigin()) ||
-				!finite(b[0]) || !finite(b[1]) || !finite(b[2]) || body->getLinearVelocity().length2() > kRunawaySpeed * kRunawaySpeed ||
-				body->getAngularVelocity().length2() > kRunawaySpin * kRunawaySpin ||
-				(it != home.end() && (t.getOrigin() - it->second.getOrigin()).length2() > kRunawayMove * kRunawayMove);
+			const btTransform expected = partner * p.offset;
+			const auto& t = p.body->getWorldTransform();
+			bool bad = !valid(t) || runawayMotion(p.body) ||
+				(t.getOrigin() - expected.getOrigin()).length2() > kJointSlack * kJointSlack;
+			if (!bad) {
+				const btQuaternion turn = expected.getRotation().inverse() * t.getRotation();
+				bad = turn.getAngleShortestPath() > kJointTurn;
+			}
+			if (!bad && !broken.contains(p.body)) {
+				continue;
+			}
+			if (bad) {
+				ReportNonFinite(p.body, false);  // before the velocity is cleared, so the report sees it (once per bone)
+				++_bonesRestored;
+			}
+			put(p.body, expected);
+		}
+
+		// Bones with no joint to place them from: only the non-finite or runaway-motion test, and back to the solve's start.
+		for (int i = 0; i < m_nonStaticRigidBodies.size(); ++i) {
+			auto* body = m_nonStaticRigidBodies[i];
+			if (body->isStaticOrKinematicObject() || placed.contains(body)) {
+				continue;
+			}
+			const bool bad = !valid(body->getWorldTransform()) || runawayMotion(body);
 			if (!bad && !broken.contains(body)) {
 				continue;
 			}
 			if (bad) {
-				ReportNonFinite(body, false);  // before the velocity is cleared, so the report sees it (once per bone)
+				ReportNonFinite(body, false);
 				++_bonesRestored;
 			}
-			const btTransform& to = it != home.end() && finite(it->second.getOrigin()) ? it->second : _substepStart[i];
-			body->setWorldTransform(to);
-			body->setInterpolationWorldTransform(to);
-			body->setLinearVelocity(btVector3(0, 0, 0));
-			body->setAngularVelocity(btVector3(0, 0, 0));
+			put(body, _substepStart[i]);
 		}
 	}
 
