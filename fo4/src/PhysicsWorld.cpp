@@ -1,6 +1,5 @@
 #include "PhysicsWorld.h"
 
-#include "hdtSkinnedMesh/hdtGeneric6DofConstraint.h"
 #include "hdtSkinnedMesh/hdtSkinnedMeshAlgorithm.h"
 
 #include "hdtSkinnedMesh/hdtDispatcher.h"
@@ -59,11 +58,6 @@ namespace FO4SMP
 				constraint->setEnabled(false);
 			}
 		}
-		// Which joints are on going into the solve (see RecoverBrokenJoints).
-		_jointsOn.resize(m_constraints.size());
-		for (int i = 0; i < m_constraints.size(); ++i) {
-			_jointsOn[i] = m_constraints[i]->isEnabled();
-		}
 		// Before the solve: split impulse moves bodies during it (see integrateTransforms).
 		_substepStart.resize(m_nonStaticRigidBodies.size());
 		for (int i = 0; i < m_nonStaticRigidBodies.size(); ++i) {
@@ -112,196 +106,8 @@ namespace FO4SMP
 		static_cast<hdt::CollisionDispatcher*>(m_dispatcher1)->clearAllManifold();
 	}
 
-	// 17 December 2026: Bullet switches a joint off when its impulse reaches the breaking threshold, infinite by default,
-	// so a joint whose impulse came out infinite (the solver running away) is switched off for good: its bone hung from
-	// nothing, fell or drifted until the explosion check reset the whole body (owner's log: joints "OFF" at impulse
-	// 3.4e38 on penis and breast chains). Such a joint is switched back on, and its simulated bones, with any bone whose
-	// velocity or pose came out non-finite, go back to where they were before the solve with no velocity: the bone
-	// holds still for one substep instead of flying off and snapping back.
-	void PhysicsWorld::RecoverBrokenJoints()
-	{
-		if (_substepStart.size() != static_cast<std::size_t>(m_nonStaticRigidBodies.size())) {
-			return;
-		}
-		std::unordered_set<const btRigidBody*> broken;
-		if (_jointsOn.size() == static_cast<std::size_t>(m_constraints.size())) {
-			for (int i = 0; i < m_constraints.size(); ++i) {
-				auto* c = m_constraints[i];
-				if (_jointsOn[i] && !c->isEnabled()) {
-					c->setEnabled(true);
-					++_jointsRecovered;
-					broken.insert(&c->getRigidBodyA());
-					broken.insert(&c->getRigidBodyB());
-				}
-			}
-		}
-
-		// Each simulated bone's parent joint, found from the anchor outward: a joint to an animated partner, or along a chain
-		// to a partner already placed. History (17-20 December 2026): putting a runaway back where it started the solve
-		// locked bones far from their anchor; a home 100 units wide let breast flicks through; a fixed 8 units / 70 degrees
-		// snapped bones exactly onto the joint's rest pose, so a penis falling away and snapped back every substep
-		// "helicoptered" up and down, and breasts still flopped well past TWB's limits (0.2 units, 0.1 rad). Now each bone, in
-		// that order, may be off where its parent joint puts it (given the parent's pose this substep) by that joint's own
-		// limits plus kJointSlack units (distance only, see below); past that it is pulled to the edge and loses its velocity
-		// outward and its spin. Only a non-finite or runaway-speed bone is put exactly on the joint with no velocity.
-		struct Parent
-		{
-			btRigidBody* body;
-			const btRigidBody* partner;
-			const btTypedConstraint* joint;
-			btTransform offset;  // body = partner * offset at rest: the pose first seen (the joint frames don't match it)
-			float reach;         // the joint's own linear limits: farthest it lets the bone sit from the rest pose
-			float turn;          // the joint's own angular limits: most it lets the bone turn
-		};
-		auto jointRange = [](btGeneric6DofSpring2Constraint* a_joint, float& a_reach, float& a_turn) {
-			btVector3 lo, hi;
-			a_joint->getLinearLowerLimit(lo);
-			a_joint->getLinearUpperLimit(hi);
-			btVector3 extent;
-			for (int k = 0; k < 3; ++k) {
-				extent[k] = lo[k] > hi[k] ? 100.0f : std::max(std::abs(lo[k]), std::abs(hi[k]));  // lower > upper: free
-			}
-			a_reach = std::min(extent.length(), 100.0f);
-			a_joint->getAngularLowerLimit(lo);
-			a_joint->getAngularUpperLimit(hi);
-			for (int k = 0; k < 3; ++k) {
-				extent[k] = lo[k] > hi[k] ? SIMD_PI : std::max(std::abs(lo[k]), std::abs(hi[k]));
-			}
-			a_turn = std::min(extent.length(), SIMD_PI);
-		};
-		std::vector<Parent> order;
-		std::unordered_set<const btRigidBody*> placed;
-		for (int pass = 0; pass < 8; ++pass) {
-			bool added = false;
-			for (int i = 0; i < m_constraints.size(); ++i) {
-				auto* joint = dynamic_cast<btGeneric6DofSpring2Constraint*>(m_constraints[i]);
-				if (!joint || !joint->isEnabled()) {
-					continue;
-				}
-				auto& a = joint->getRigidBodyA();
-				auto& b = joint->getRigidBodyB();
-				auto anchored = [&](const btRigidBody& a_rb) { return a_rb.isStaticOrKinematicObject() || placed.contains(&a_rb); };
-				float reach = 0.0f, turn = 0.0f;
-				if (!a.isStaticOrKinematicObject() && !placed.contains(&a) && anchored(b)) {
-					jointRange(joint, reach, turn);
-					order.push_back({ &a, &b, joint, btTransform::getIdentity(), reach, turn });
-					placed.insert(&a);
-					added = true;
-				} else if (!b.isStaticOrKinematicObject() && !placed.contains(&b) && anchored(a)) {
-					jointRange(joint, reach, turn);
-					order.push_back({ &b, &a, joint, btTransform::getIdentity(), reach, turn });
-					placed.insert(&b);
-					added = true;
-				}
-			}
-			if (!added) {
-				break;
-			}
-		}
-
-		auto finite = [](const btVector3& v) { return std::isfinite(v.x()) && std::isfinite(v.y()) && std::isfinite(v.z()); };
-		auto valid = [&](const btTransform& t) {
-			const auto& m = t.getBasis();
-			return finite(t.getOrigin()) && finite(m[0]) && finite(m[1]) && finite(m[2]);
-		};
-		auto put = [&](btRigidBody* a_body, const btTransform& a_to) {
-			a_body->setWorldTransform(a_to);
-			a_body->setInterpolationWorldTransform(a_to);
-			a_body->setLinearVelocity(btVector3(0, 0, 0));
-			a_body->setAngularVelocity(btVector3(0, 0, 0));
-		};
-		auto runawayMotion = [&](const btRigidBody* a_body) {
-			return !finite(a_body->getLinearVelocity()) || !finite(a_body->getAngularVelocity()) ||
-				a_body->getLinearVelocity().length2() > kRunawaySpeed * kRunawaySpeed ||
-				a_body->getAngularVelocity().length2() > kRunawaySpin * kRunawaySpin;
-		};
-
-		// Rest offsets: each bone's pose relative to its parent the first time the pair is seen (bones are created at the
-		// skeleton's pose). 20 December 2026: offsets from the joint frames were wrong by up to 164 degrees for lips, anus
-		// and breast bones at rest, so clamping to them twisted bones and swung their chains into long blades.
-		{
-			std::unordered_map<const btTypedConstraint*, RestPose> seen;
-			for (auto& p : order) {
-				const auto known = _restPose.find(p.joint);
-				if (known != _restPose.end() && known->second.body == p.body && known->second.partner == p.partner) {
-					p.offset = known->second.offset;
-				} else if (valid(p.partner->getWorldTransform()) && valid(p.body->getWorldTransform()) && !runawayMotion(p.body)) {
-					p.offset = p.partner->getWorldTransform().inverse() * p.body->getWorldTransform();
-				} else {
-					p.body = nullptr;  // no sane pose to learn from yet: not checked this substep
-					continue;
-				}
-				seen.emplace(p.joint, RestPose{ p.body, p.partner, p.offset });
-			}
-			_restPose.swap(seen);  // joints gone since are dropped
-		}
-
-		for (const auto& p : order) {
-			if (!p.body) {
-				continue;
-			}
-			const btTransform& partner = p.partner->getWorldTransform();
-			if (!valid(partner)) {
-				continue;
-			}
-			const btTransform expected = partner * p.offset;
-			btTransform t = p.body->getWorldTransform();
-			if (!valid(t) || runawayMotion(p.body)) {
-				ReportNonFinite(p.body, false, "runaway speed or non-finite");  // before the velocity is cleared
-				++_bonesRestored;
-				put(p.body, expected);
-				continue;
-			}
-			if (broken.contains(p.body)) {
-				put(p.body, expected);
-				continue;
-			}
-			// Distance only. 20 December 2026: a turn check (rest pose + 20 degrees) found lips, thighs, belly and penis
-			// bones "turned" 40-171 degrees while barely moving, even against their first-seen pose: these bones hang off
-			// several animated bones, and the one joint picked as "parent" isn't what really drives them. Turning them
-			// back every substep fought the solver and made them vibrate. Rotation is left to the joints.
-			const btVector3 off = t.getOrigin() - expected.getOrigin();
-			const float distance = off.length();
-			const float maxDistance = p.reach + kJointSlack;
-			if (distance <= maxDistance) {
-				continue;
-			}
-			if (WillReport(p.body)) ReportNonFinite(p.body, false, std::format("far from its joint's rest pose: {:.1f} units (allowed {:.1f})",
-				distance, maxDistance));
-			++_bonesClamped;
-			const btVector3 dir = off / distance;
-			t.setOrigin(expected.getOrigin() + dir * maxDistance);
-			auto v = p.body->getLinearVelocity();
-			const float outward = v.dot(dir);
-			if (outward > 0.0f) {
-				p.body->setLinearVelocity(v - dir * outward);
-			}
-			p.body->setWorldTransform(t);
-			p.body->setInterpolationWorldTransform(t);
-		}
-
-		// Bones with no joint to place them from: only the non-finite or runaway-motion test, and back to the solve's start.
-		for (int i = 0; i < m_nonStaticRigidBodies.size(); ++i) {
-			auto* body = m_nonStaticRigidBodies[i];
-			if (body->isStaticOrKinematicObject() || placed.contains(body)) {
-				continue;
-			}
-			const bool bad = !valid(body->getWorldTransform()) || runawayMotion(body);
-			if (!bad && !broken.contains(body)) {
-				continue;
-			}
-			if (bad) {
-				ReportNonFinite(body, false, "runaway speed or non-finite, no joint");
-				++_bonesRestored;
-			}
-			put(body, _substepStart[i]);
-		}
-	}
-
 	void PhysicsWorld::integrateTransforms(btScalar a_timeStep)
 	{
-		RecoverBrokenJoints();
-
 		// Velocities first: a non-finite one is zeroed (FSMP's clamp lets NaN through), a fast one is scaled down.
 		for (int i = 0; i < m_nonStaticRigidBodies.size(); ++i) {
 			auto* body = m_nonStaticRigidBodies[i];
@@ -444,13 +250,7 @@ namespace FO4SMP
 	// Diagnostic (16 December 2026): a non-finite velocity can only come from a division by (near) zero in the solver, so
 	// one joint or body is degenerate. The first times it happens (up to 40 per session), log the body and every joint it
 	// is in: the other body, whether it is animated, both bodies' inverse mass and inertia, and the joint's impulse.
-	bool PhysicsWorld::WillReport(const btRigidBody* a_body) const
-	{
-		auto* b = a_body ? static_cast<hdt::SkinnedMeshBone*>(a_body->getUserPointer()) : nullptr;
-		return _reportedBones.size() < 200 && !_reportedBones.contains(b ? std::string(b->m_name.c_str()) : std::string("?"));
-	}
-
-	void PhysicsWorld::ReportNonFinite(btRigidBody* a_body, bool a_push, const std::string& a_why)
+	void PhysicsWorld::ReportNonFinite(btRigidBody* a_body, bool a_push)
 	{
 		auto name = [](const btRigidBody* a_rb) {
 			auto* b = a_rb ? static_cast<hdt::SkinnedMeshBone*>(a_rb->getUserPointer()) : nullptr;
@@ -458,10 +258,10 @@ namespace FO4SMP
 		};
 		// Once per bone name, so a scene late in a session still gets its reports (17 December 2026: a session-wide cap
 		// of 40 was spent before the scene started).
-		if (!WillReport(a_body)) {
+		static std::unordered_set<std::string> s_reported;
+		if (s_reported.size() >= 200 || !s_reported.insert(name(a_body)).second) {
 			return;
 		}
-		_reportedBones.insert(name(a_body));
 		auto state = [&](const btRigidBody* a_rb) {
 			const auto& ii = a_rb->getInvInertiaDiagLocal();
 			const auto& o = a_rb->getWorldTransform().getOrigin();
@@ -482,8 +282,7 @@ namespace FO4SMP
 				c->isEnabled() ? "on" : "OFF", c->getAppliedImpulse(), state(&other));
 			++count;
 		}
-		logger::warn("Runaway bone ({}{}) {}; {} joint(s):{}", a_push ? "move" : "velocity", a_why.empty() ? std::string() : ": " + a_why,
-			state(a_body), count, joints);
+		logger::warn("Non-finite {} on {}; {} joint(s):{}", a_push ? "move" : "velocity", state(a_body), count, joints);
 	}
 
 	std::string PhysicsWorld::TakeLoadReport()
@@ -505,14 +304,7 @@ namespace FO4SMP
 		if (_leashed) {
 			out += std::format("; {} joint(s) pulled back onto the leash", _leashed);
 		}
-		if (_jointsRecovered || _bonesRestored || _bonesClamped) {
-			out += std::format("; {} broken joint(s) switched back on, {} runaway bone(s) put back on their joint, {} bone(s) held at their joint's limit",
-				_jointsRecovered, _bonesRestored, _bonesClamped);
-		}
 		_leashed = 0;
-		_jointsRecovered = 0;
-		_bonesRestored = 0;
-		_bonesClamped = 0;
 		_loadSubsteps = _loadManifolds = _loadContacts = 0;
 		_limitedMoves = 0;
 		return out;
