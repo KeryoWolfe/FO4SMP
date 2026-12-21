@@ -282,7 +282,32 @@ namespace FO4SMP
 				c->isEnabled() ? "on" : "OFF", c->getAppliedImpulse(), state(&other));
 			++count;
 		}
-		logger::warn("Non-finite {} on {}; {} joint(s):{}", a_push ? "move" : "velocity", state(a_body), count, joints);
+		// Its contacts this substep (21 December 2026: breasts pinched between the thighs and calves go infinite in one
+		// step with small joint impulses and shallow soft contacts; this says whether a contact's impulse is the infinity).
+		std::string contacts;
+		int contactCount = 0;
+		if (auto* d = getDispatcher()) {
+			for (int m = 0; m < d->getNumManifolds() && contactCount < 12; ++m) {
+				const auto* mf = d->getManifoldByIndexInternal(m);
+				const bool a = mf->getBody0() == a_body;
+				if (!a && mf->getBody1() != a_body) {
+					continue;
+				}
+				const auto* other = btRigidBody::upcast(a ? mf->getBody1() : mf->getBody0());
+				for (int k = 0; k < mf->getNumContacts() && contactCount < 12; ++k) {
+					const auto& pt = mf->getContactPoint(k);
+					const auto& n = pt.m_normalWorldOnB;
+					const bool soft = (pt.m_contactPointFlags & BT_CONTACT_FLAG_CONTACT_STIFFNESS_DAMPING) != 0;
+					contacts += std::format(" [{}: depth {:.2f}, normal ({:.2f}, {:.2f}, {:.2f}), {}, impulse {:g}]", state(other),
+						pt.getDistance(), n.x(), n.y(), n.z(),
+						soft ? std::format("soft k {:g} d {:g}", pt.m_combinedContactStiffness1, pt.m_combinedContactDamping1) : std::string("hard"),
+						pt.m_appliedImpulse);
+					++contactCount;
+				}
+			}
+		}
+		logger::warn("Non-finite {} on {}; {} joint(s):{}; {} contact(s):{}", a_push ? "move" : "velocity", state(a_body), count, joints,
+			contactCount, contacts);
 	}
 
 	std::string PhysicsWorld::TakeLoadReport()
