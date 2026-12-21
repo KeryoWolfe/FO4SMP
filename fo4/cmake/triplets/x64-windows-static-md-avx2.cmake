@@ -12,3 +12,8 @@ set(VCPKG_LIBRARY_LINKAGE static)
 
 string(APPEND VCPKG_CXX_FLAGS " /arch:AVX2")
 string(APPEND VCPKG_C_FLAGS " /arch:AVX2")
+
+# build.bat's FO4SMP_MSVC (e.g. 14.51) pins the dependencies to the same toolset as the plugin.
+if(DEFINED ENV{FO4SMP_MSVC})
+	set(VCPKG_PLATFORM_TOOLSET_VERSION "$ENV{FO4SMP_MSVC}")
+endif()

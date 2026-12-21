@@ -5,6 +5,7 @@ rem   build.bat            pull and build
 rem   build.bat zip        pull, build and make the release archives (build\release\4SMP-V<n>.zip)
 rem   build.bat nopull     build without pulling (add zip to also make the archives)
 rem   build.bat clean      delete build\release first (a full rebuild; the deploy folders must be set again)
+rem   set FO4SMP_MSVC=14.51 first to build with that MSVC toolset (it must be installed) instead of the newest
 setlocal EnableExtensions
 cd /d "%~dp0"
 
@@ -31,7 +32,10 @@ set "VSDIR="
 for /f "usebackq delims=" %%I in (`call "%VSWHERE%" -latest -prerelease -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSDIR=%%I"
 if not defined VSDIR goto :no_vs
 echo [build] Setting up the x64 tools from %VSDIR%
-call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" >nul
+set "VCVARS_VER="
+if defined FO4SMP_MSVC set "VCVARS_VER=-vcvars_ver=%FO4SMP_MSVC%"
+if defined FO4SMP_MSVC echo [build] MSVC toolset %FO4SMP_MSVC% requested
+call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" %VCVARS_VER% >nul
 where cl >nul 2>nul
 if errorlevel 1 goto :no_cl
 :tools_ready
