@@ -72,6 +72,7 @@ namespace FO4SMP
 		std::vector<btTransform> _substepStart;          // m_nonStaticRigidBodies' transforms before the solve
 		std::uint32_t _limitedMoves = 0;                 // since the last load report
 		std::vector<char> _jointsOn;                     // m_constraints' enabled state before the solve
+		bool _brokenBoneNet = true;
 		std::uint32_t _bonesCalmed = 0;                  // bones the solve made non-finite or runaway, stopped (since the last report)
 		std::uint32_t _jointsRestored = 0;               // joints the solve broke, switched back on (since the last report)
 		struct LimitTally

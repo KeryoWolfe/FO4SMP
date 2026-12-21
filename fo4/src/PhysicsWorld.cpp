@@ -5,6 +5,7 @@
 #include "hdtSkinnedMesh/hdtDispatcher.h"
 
 #include "GlobalConfig.h"
+#include <LinearMath/btThreads.h>
 #include "game/Fo4ConvertNi.h"
 #include "game/Fo4Settings.h"
 #include "game/Fo4System.h"
@@ -118,6 +119,9 @@ namespace FO4SMP
 			const float v2 = v.length2(), w2 = w.length2();
 			if (!std::isfinite(v2) || !std::isfinite(w2) || v2 > kSolveRunaway * kSolveRunaway) {
 				ReportNonFinite(body, false);
+				if (!_brokenBoneNet) {
+					continue;
+				}
 				// Containment, only for bones the solve has already broken (21 December 2026: ~20 in a few minutes of
 				// pinches, against thousands a second for the reverted recovery layer). The bone goes back to its pose at the
 				// start of this substep, the last sane one, and stops. 21 December, second run: stopping it where the solve
@@ -134,7 +138,7 @@ namespace FO4SMP
 		}
 		// A joint the solve broke (an infinite impulse passes any breaking threshold, and a broken joint stays broken)
 		// is switched back on once its bones have finite poses again.
-		for (int i = 0; i < m_constraints.size() && i < static_cast<int>(_jointsOn.size()); ++i) {
+		for (int i = 0; _brokenBoneNet && i < m_constraints.size() && i < static_cast<int>(_jointsOn.size()); ++i) {
 			auto* c = m_constraints[i];
 			if (!_jointsOn[i] || c->isEnabled()) {
 				continue;
@@ -444,6 +448,12 @@ namespace FO4SMP
 		// As FSMP's applyConfig (config.cpp) does for SkyrimPhysicsWorld.
 		_timeTick = 1.0f / static_cast<float>(std::max(1, a_config.minFps));
 		_maxSubSteps = std::max(1, a_config.maxSubSteps);
+		_brokenBoneNet = a_config.brokenBoneNet;
+		// Test switch (21 December 2026): islands are solved in parallel on Bullet's TBB scheduler; this solves them one
+		// at a time, to tell a threading fault from a numerical one.
+		btSetTaskScheduler(a_config.singleThreaded ? btGetSequentialTaskScheduler() : btGetTBBTaskScheduler());
+		logger::info("Solver: {}, broken-bone net {}", a_config.singleThreaded ? "single-threaded" : "multi-threaded",
+			_brokenBoneNet ? "on" : "off");
 		getSolverInfo().m_numIterations = a_config.numIterations;
 		getSolverInfo().m_erp = a_config.erp;
 		m_enableWind = a_config.windEnabled;

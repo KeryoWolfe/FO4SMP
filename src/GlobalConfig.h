@@ -46,6 +46,8 @@ namespace hdt
 		float erp = 0.2f;
 		int minFps = 60;  // JSON/XML tag "min-fps"
 		int maxSubSteps = 4;
+		bool singleThreaded = false;  // Fallout 4 port: Bullet solves its islands one at a time (a test switch)
+		bool brokenBoneNet = true;    // Fallout 4 port: stop bones the solve breaks (PhysicsWorld::solveConstraints)
 
 		// --- <wind> ---
 		bool windEnabled = true;  // JSON/XML tag wind."enabled"

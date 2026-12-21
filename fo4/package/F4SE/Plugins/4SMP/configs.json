@@ -22,7 +22,9 @@
     "numIterations": 16,
     "erp": 0.2,
     "min-fps": 60,
-    "maxSubSteps": 4
+    "maxSubSteps": 4,
+    "singleThreaded": false,
+    "brokenBoneNet": true
   },
   "wind": {
     "enabled": false,

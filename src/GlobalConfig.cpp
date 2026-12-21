@@ -122,6 +122,8 @@ namespace hdt
 		c.erp = clampv(read(solver, "erp", c.erp), 0.01f, 1.0f);
 		c.minFps = clampv(read(solver, "min-fps", c.minFps), 1, 300);
 		c.maxSubSteps = clampv(read(solver, "maxSubSteps", c.maxSubSteps), 1, 60);
+		c.singleThreaded = read(solver, "singleThreaded", c.singleThreaded);
+		c.brokenBoneNet = read(solver, "brokenBoneNet", c.brokenBoneNet);
 
 		// --- wind ---
 		c.windEnabled = read(wind, "enabled", c.windEnabled);
@@ -211,6 +213,10 @@ namespace hdt
 		w.Int(c.minFps);
 		w.Key("maxSubSteps");
 		w.Int(c.maxSubSteps);
+		w.Key("singleThreaded");
+		w.Bool(c.singleThreaded);
+		w.Key("brokenBoneNet");
+		w.Bool(c.brokenBoneNet);
 		w.EndObject();
 
 		w.Key("wind");
