@@ -87,7 +87,7 @@ namespace FO4SMP
 		void RecoverBrokenJoints();
 		static constexpr float kRunawaySpeed = 50000.0f;  // units/s: 10x the motion limit; no bone gets near it
 		static constexpr float kRunawaySpin = 2000.0f;    // rad/s
-		static constexpr float kJointSlack = 1.5f;        // units past its joint's own linear limits a bone may sit
+		static constexpr float kJointSlack = 6.0f;        // units past its joint's own linear limits a bone may sit (as the leash)
 		static constexpr float kJointTurn = 0.35f;        // radians (20 degrees) past its joint's own angular limits
 		std::vector<bool> _jointsOn;           // m_constraints' enabled state going into the solve
 		std::uint32_t _jointsRecovered = 0;    // since the last load report

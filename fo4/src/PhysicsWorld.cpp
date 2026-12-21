@@ -142,7 +142,7 @@ namespace FO4SMP
 		// snapped bones exactly onto the joint's rest pose, so a penis falling away and snapped back every substep
 		// "helicoptered" up and down, and breasts still flopped well past TWB's limits (0.2 units, 0.1 rad). Now each bone, in
 		// that order, may be off where its parent joint puts it (given the parent's pose this substep) by that joint's own
-		// limits plus kJointSlack units and kJointTurn radians; past that it is clamped to the edge, loses its velocity
+		// limits plus kJointSlack units (distance only, see below); past that it is pulled to the edge and loses its velocity
 		// outward and its spin. Only a non-finite or runaway-speed bone is put exactly on the joint with no velocity.
 		struct Parent
 		{
@@ -256,39 +256,25 @@ namespace FO4SMP
 				put(p.body, expected);
 				continue;
 			}
-			// Turned: angle of the rotation from the rest pose to the bone's, shortest way round.
-			btQuaternion from = expected.getRotation();
-			btQuaternion to = t.getRotation();
-			if (from.dot(to) < 0.0f) {
-				to = -to;
-			}
-			const btQuaternion rel = from.inverse() * to;
-			const float angle = 2.0f * std::acos(std::min(1.0f, std::abs(rel.getW()) / std::max(rel.length(), 1e-6f)));
+			// Distance only. 20 December 2026: a turn check (rest pose + 20 degrees) found lips, thighs, belly and penis
+			// bones "turned" 40-171 degrees while barely moving, even against their first-seen pose: these bones hang off
+			// several animated bones, and the one joint picked as "parent" isn't what really drives them. Turning them
+			// back every substep fought the solver and made them vibrate. Rotation is left to the joints.
 			const btVector3 off = t.getOrigin() - expected.getOrigin();
 			const float distance = off.length();
 			const float maxDistance = p.reach + kJointSlack;
-			const float maxAngle = std::min(p.turn + kJointTurn, SIMD_PI);
-			const bool tooFar = distance > maxDistance;
-			const bool turned = angle > maxAngle;
-			if (!tooFar && !turned) {
+			if (distance <= maxDistance) {
 				continue;
 			}
-			if (WillReport(p.body)) ReportNonFinite(p.body, false, std::format("{} from its joint's rest pose: {:.1f} units (allowed {:.1f}), {:.0f} degrees (allowed {:.0f})",
-				tooFar && turned ? "far and turned" : tooFar ? "far" : "turned", distance, maxDistance, angle * SIMD_DEGS_PER_RAD,
-				maxAngle * SIMD_DEGS_PER_RAD));
+			if (WillReport(p.body)) ReportNonFinite(p.body, false, std::format("far from its joint's rest pose: {:.1f} units (allowed {:.1f})",
+				distance, maxDistance));
 			++_bonesClamped;
-			if (tooFar) {
-				const btVector3 dir = off / distance;
-				t.setOrigin(expected.getOrigin() + dir * maxDistance);
-				auto v = p.body->getLinearVelocity();
-				const float outward = v.dot(dir);
-				if (outward > 0.0f) {
-					p.body->setLinearVelocity(v - dir * outward);
-				}
-			}
-			if (turned) {
-				t.setRotation(from.slerp(to, maxAngle / angle));
-				p.body->setAngularVelocity(btVector3(0, 0, 0));
+			const btVector3 dir = off / distance;
+			t.setOrigin(expected.getOrigin() + dir * maxDistance);
+			auto v = p.body->getLinearVelocity();
+			const float outward = v.dot(dir);
+			if (outward > 0.0f) {
+				p.body->setLinearVelocity(v - dir * outward);
 			}
 			p.body->setWorldTransform(t);
 			p.body->setInterpolationWorldTransform(t);
