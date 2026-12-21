@@ -494,9 +494,11 @@ namespace hdt
 			// Fallout 4 port: a soft contact when exactly one side is animated (see softContactFrequency). Hard contacts
 			// can't be met when an animated arm presses a simulated breast into an animated chest: the solver pushes it
 			// out of one into the other, harder each pass, and throws it (impulses ~1e22 in the owner's 4Stim scenes).
-			if (softContactFrequency > 0.0f && body0->m_skinnedBones[i].isKinematic != body1->m_skinnedBones[j].isKinematic) {
-				const auto& simulated = body0->m_skinnedBones[i].isKinematic ? rb1->m_rig : rb0->m_rig;
-				const float invMass = simulated.getInvMass();
+			// 21 December 2026: also when both are simulated, with their reduced mass. Hard contacts between two simulated
+			// bones were in most of the infinite-velocity reports: breast against thigh bone, penis against the 0.01-mass
+			// anus bones, penis shaft against the balls, each also held by joints and animated contacts.
+			if (softContactFrequency > 0.0f) {
+				const float invMass = rb0->m_rig.getInvMass() + rb1->m_rig.getInvMass();  // 1 / reduced mass (an animated side adds 0)
 				if (invMass > 0.0f) {
 					const float mass = 1.0f / invMass;
 					const float w = softContactFrequency;

@@ -68,7 +68,7 @@ namespace FO4SMP
 		void integrateTransforms(btScalar a_timeStep) override;
 		static constexpr float kMaxBoneSpeed = 5000.0f;  // game units/s (a sprint is ~600; a vertibird well under this)
 		static constexpr float kMaxBoneSpin = 200.0f;    // rad/s
-		static constexpr float kSolveRunaway = 50000.0f;  // units/s after a solve: only a broken bone (10x the cap)
+		static constexpr float kSolveRunaway = 10000.0f;  // units/s after a solve: only a broken bone (2x the cap; 50000 let thrashing through)
 		std::vector<btTransform> _substepStart;          // m_nonStaticRigidBodies' transforms before the solve
 		std::uint32_t _limitedMoves = 0;                 // since the last load report
 		std::vector<char> _jointsOn;                     // m_constraints' enabled state before the solve
