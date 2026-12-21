@@ -63,6 +63,10 @@ namespace FO4SMP
 		for (int i = 0; i < m_nonStaticRigidBodies.size(); ++i) {
 			_substepStart[i] = m_nonStaticRigidBodies[i]->getWorldTransform();
 		}
+		_jointsOn.resize(m_constraints.size());
+		for (int i = 0; i < m_constraints.size(); ++i) {
+			_jointsOn[i] = m_constraints[i]->isEnabled();
+		}
 		btDiscreteDynamicsWorldMt::solveConstraints(a_solverInfo);
 		// After solving, so each point's applied impulse is known. With split impulse (above), Bullet corrects overlap
 		// with a separate push it doesn't write back, so this is the velocity impulse only: near 0 for a slow overlap
@@ -112,8 +116,42 @@ namespace FO4SMP
 			const auto& v = body->getLinearVelocity();
 			const auto& w = body->getAngularVelocity();
 			const float v2 = v.length2(), w2 = w.length2();
-			if (!std::isfinite(v2) || !std::isfinite(w2) || v2 > 1e10f) {
+			if (!std::isfinite(v2) || !std::isfinite(w2) || v2 > kSolveRunaway * kSolveRunaway) {
 				ReportNonFinite(body, false);
+				// Containment, only for bones the solve has already broken (21 December 2026: ~20 in a few minutes of
+				// pinches, against thousands a second for the reverted recovery layer). The bone is stopped where it is;
+				// its pose goes back to the substep's start only if the pose itself is non-finite. Healthy bones are never
+				// touched, so this can't fight the solver.
+				body->setLinearVelocity(btVector3(0, 0, 0));
+				body->setAngularVelocity(btVector3(0, 0, 0));
+				const auto& t = body->getWorldTransform();
+				const auto& o = t.getOrigin();
+				const auto& b = t.getBasis();
+				bool poseOk = std::isfinite(o.x()) && std::isfinite(o.y()) && std::isfinite(o.z());
+				for (int r = 0; r < 3 && poseOk; ++r) {
+					poseOk = std::isfinite(b[r].x()) && std::isfinite(b[r].y()) && std::isfinite(b[r].z());
+				}
+				if (!poseOk && i < static_cast<int>(_substepStart.size())) {
+					body->setWorldTransform(_substepStart[i]);
+					body->setInterpolationWorldTransform(_substepStart[i]);
+				}
+				++_bonesCalmed;
+			}
+		}
+		// A joint the solve broke (an infinite impulse passes any breaking threshold, and a broken joint stays broken)
+		// is switched back on once its bones have finite poses again.
+		for (int i = 0; i < m_constraints.size() && i < static_cast<int>(_jointsOn.size()); ++i) {
+			auto* c = m_constraints[i];
+			if (!_jointsOn[i] || c->isEnabled()) {
+				continue;
+			}
+			auto finitePose = [](const btRigidBody& a_rb) {
+				const auto& o = a_rb.getWorldTransform().getOrigin();
+				return std::isfinite(o.x()) && std::isfinite(o.y()) && std::isfinite(o.z());
+			};
+			if (finitePose(c->getRigidBodyA()) && finitePose(c->getRigidBodyB())) {
+				c->setEnabled(true);
+				++_jointsRestored;
 			}
 		}
 		// As SkinnedMeshWorld: the HDT manifolds are recreated every substep; clear them to prevent stale data.
@@ -329,6 +367,10 @@ namespace FO4SMP
 		const auto steps = std::max<std::uint64_t>(_loadSubsteps, 1);
 		auto out = std::format("; world: {} system(s), {} collision object(s), {:.0f} contact pair(s) and {:.0f} contact(s) a substep",
 			m_systems.size(), m_collisionObjects.size(), double(_loadManifolds) / steps, double(_loadContacts) / steps);
+		if (_bonesCalmed || _jointsRestored) {
+			out += std::format("; {} broken bone(s) stopped, {} broken joint(s) switched back on", _bonesCalmed, _jointsRestored);
+			_bonesCalmed = _jointsRestored = 0;
+		}
 		if (_limitedMoves) {
 			out += std::format("; {} simulated bone move(s) slowed to the limit", _limitedMoves);
 			std::vector<std::pair<std::string, LimitTally>> top(_limitedBones.begin(), _limitedBones.end());
