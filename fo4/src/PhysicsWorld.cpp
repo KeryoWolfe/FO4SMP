@@ -152,7 +152,7 @@ namespace FO4SMP
 			float reach;         // the joint's own linear limits: farthest it lets the bone sit from the rest pose
 			float turn;          // the joint's own angular limits: most it lets the bone turn
 		};
-		auto jointRange = [](const btGeneric6DofSpring2Constraint* a_joint, float& a_reach, float& a_turn) {
+		auto jointRange = [](btGeneric6DofSpring2Constraint* a_joint, float& a_reach, float& a_turn) {
 			btVector3 lo, hi;
 			a_joint->getLinearLowerLimit(lo);
 			a_joint->getLinearUpperLimit(hi);
