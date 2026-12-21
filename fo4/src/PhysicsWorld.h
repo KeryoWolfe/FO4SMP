@@ -78,18 +78,21 @@ namespace FO4SMP
 		};
 		std::unordered_map<std::string, LimitTally> _limitedBones;  // since the last load report, by bone name
 		void NoteLimited(btRigidBody* a_body, bool a_push, float a_speed);
-		void ReportNonFinite(btRigidBody* a_body, bool a_push);
+		void ReportNonFinite(btRigidBody* a_body, bool a_push, const std::string& a_why = {});
+		bool WillReport(const btRigidBody* a_body) const;
+		std::unordered_set<std::string> _reportedBones;  // runaway reports: once per bone name, up to 200
 
 		void ApplyLeash();
 
 		void RecoverBrokenJoints();
 		static constexpr float kRunawaySpeed = 50000.0f;  // units/s: 10x the motion limit; no bone gets near it
 		static constexpr float kRunawaySpin = 2000.0f;    // rad/s
-		static constexpr float kJointSlack = 8.0f;        // units a bone may be from where its parent joint puts it
-		static constexpr float kJointTurn = 1.22f;        // radians (70 degrees) it may be turned from that
+		static constexpr float kJointSlack = 1.5f;        // units past its joint's own linear limits a bone may sit
+		static constexpr float kJointTurn = 0.35f;        // radians (20 degrees) past its joint's own angular limits
 		std::vector<bool> _jointsOn;           // m_constraints' enabled state going into the solve
 		std::uint32_t _jointsRecovered = 0;    // since the last load report
 		std::uint32_t _bonesRestored = 0;
+		std::uint32_t _bonesClamped = 0;
 		static constexpr float kLeash = 6.0f;          // game units a joint may stretch past its rest length
 		static constexpr float kLeashGiveUp = 500.0f;  // past this, an end has exploded: not leashed
 		struct LeashRest
