@@ -119,19 +119,13 @@ namespace FO4SMP
 			if (!std::isfinite(v2) || !std::isfinite(w2) || v2 > kSolveRunaway * kSolveRunaway) {
 				ReportNonFinite(body, false);
 				// Containment, only for bones the solve has already broken (21 December 2026: ~20 in a few minutes of
-				// pinches, against thousands a second for the reverted recovery layer). The bone is stopped where it is;
-				// its pose goes back to the substep's start only if the pose itself is non-finite. Healthy bones are never
-				// touched, so this can't fight the solver.
+				// pinches, against thousands a second for the reverted recovery layer). The bone goes back to its pose at the
+				// start of this substep, the last sane one, and stops. 21 December, second run: stopping it where the solve
+				// left it wasn't enough, as split impulse had already shoved it (up to ~40 units a substep, under the
+				// explosion check), so pinched breasts still thrashed visibly. Healthy bones are never touched.
 				body->setLinearVelocity(btVector3(0, 0, 0));
 				body->setAngularVelocity(btVector3(0, 0, 0));
-				const auto& t = body->getWorldTransform();
-				const auto& o = t.getOrigin();
-				const auto& b = t.getBasis();
-				bool poseOk = std::isfinite(o.x()) && std::isfinite(o.y()) && std::isfinite(o.z());
-				for (int r = 0; r < 3 && poseOk; ++r) {
-					poseOk = std::isfinite(b[r].x()) && std::isfinite(b[r].y()) && std::isfinite(b[r].z());
-				}
-				if (!poseOk && i < static_cast<int>(_substepStart.size())) {
+				if (i < static_cast<int>(_substepStart.size())) {
 					body->setWorldTransform(_substepStart[i]);
 					body->setInterpolationWorldTransform(_substepStart[i]);
 				}
