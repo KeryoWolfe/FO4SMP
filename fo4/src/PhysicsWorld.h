@@ -101,7 +101,14 @@ namespace FO4SMP
 			const btRigidBody* b;
 			float length;
 		};
-		std::unordered_map<const btTypedConstraint*, LeashRest> _leashRest;  // each joint's length when first seen
+		std::unordered_map<const btTypedConstraint*, LeashRest> _leashRest;
+		struct RestPose
+		{
+			const btRigidBody* body;
+			const btRigidBody* partner;
+			btTransform offset;
+		};
+		std::unordered_map<const btTypedConstraint*, RestPose> _restPose;  // each bone's pose on its parent when first seen  // each joint's length when first seen
 		std::uint32_t _leashed = 0;  // since the last load report
 
 		struct PairStats

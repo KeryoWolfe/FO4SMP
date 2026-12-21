@@ -148,7 +148,8 @@ namespace FO4SMP
 		{
 			btRigidBody* body;
 			const btRigidBody* partner;
-			btTransform offset;  // body = partner * offset at rest
+			const btTypedConstraint* joint;
+			btTransform offset;  // body = partner * offset at rest: the pose first seen (the joint frames don't match it)
 			float reach;         // the joint's own linear limits: farthest it lets the bone sit from the rest pose
 			float turn;          // the joint's own angular limits: most it lets the bone turn
 		};
@@ -183,12 +184,12 @@ namespace FO4SMP
 				float reach = 0.0f, turn = 0.0f;
 				if (!a.isStaticOrKinematicObject() && !placed.contains(&a) && anchored(b)) {
 					jointRange(joint, reach, turn);
-					order.push_back({ &a, &b, joint->getFrameOffsetB() * joint->getFrameOffsetA().inverse(), reach, turn });
+					order.push_back({ &a, &b, joint, btTransform::getIdentity(), reach, turn });
 					placed.insert(&a);
 					added = true;
 				} else if (!b.isStaticOrKinematicObject() && !placed.contains(&b) && anchored(a)) {
 					jointRange(joint, reach, turn);
-					order.push_back({ &b, &a, joint->getFrameOffsetA() * joint->getFrameOffsetB().inverse(), reach, turn });
+					order.push_back({ &b, &a, joint, btTransform::getIdentity(), reach, turn });
 					placed.insert(&b);
 					added = true;
 				}
@@ -215,7 +216,30 @@ namespace FO4SMP
 				a_body->getAngularVelocity().length2() > kRunawaySpin * kRunawaySpin;
 		};
 
+		// Rest offsets: each bone's pose relative to its parent the first time the pair is seen (bones are created at the
+		// skeleton's pose). 20 December 2026: offsets from the joint frames were wrong by up to 164 degrees for lips, anus
+		// and breast bones at rest, so clamping to them twisted bones and swung their chains into long blades.
+		{
+			std::unordered_map<const btTypedConstraint*, RestPose> seen;
+			for (auto& p : order) {
+				const auto known = _restPose.find(p.joint);
+				if (known != _restPose.end() && known->second.body == p.body && known->second.partner == p.partner) {
+					p.offset = known->second.offset;
+				} else if (valid(p.partner->getWorldTransform()) && valid(p.body->getWorldTransform()) && !runawayMotion(p.body)) {
+					p.offset = p.partner->getWorldTransform().inverse() * p.body->getWorldTransform();
+				} else {
+					p.body = nullptr;  // no sane pose to learn from yet: not checked this substep
+					continue;
+				}
+				seen.emplace(p.joint, RestPose{ p.body, p.partner, p.offset });
+			}
+			_restPose.swap(seen);  // joints gone since are dropped
+		}
+
 		for (const auto& p : order) {
+			if (!p.body) {
+				continue;
+			}
 			const btTransform& partner = p.partner->getWorldTransform();
 			if (!valid(partner)) {
 				continue;
