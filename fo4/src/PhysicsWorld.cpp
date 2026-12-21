@@ -140,7 +140,7 @@ namespace FO4SMP
 		// to a partner already placed. History (17-20 December 2026): putting a runaway back where it started the solve
 		// locked bones far from their anchor; a home 100 units wide let breast flicks through; a fixed 8 units / 70 degrees
 		// snapped bones exactly onto the joint's rest pose, so a penis falling away and snapped back every substep
-		// "helicoptered" up and down, and breasts still flopped far past TWB's limits (0.2 units, 0.1 rad). Now each bone, in
+		// "helicoptered" up and down, and breasts still flopped well past TWB's limits (0.2 units, 0.1 rad). Now each bone, in
 		// that order, may be off where its parent joint puts it (given the parent's pose this substep) by that joint's own
 		// limits plus kJointSlack units and kJointTurn radians; past that it is clamped to the edge, loses its velocity
 		// outward and its spin. Only a non-finite or runaway-speed bone is put exactly on the joint with no velocity.
@@ -156,17 +156,17 @@ namespace FO4SMP
 			btVector3 lo, hi;
 			a_joint->getLinearLowerLimit(lo);
 			a_joint->getLinearUpperLimit(hi);
-			btVector3 far;
+			btVector3 extent;
 			for (int k = 0; k < 3; ++k) {
-				far[k] = lo[k] > hi[k] ? 100.0f : std::max(std::abs(lo[k]), std::abs(hi[k]));  // lower > upper: free
+				extent[k] = lo[k] > hi[k] ? 100.0f : std::max(std::abs(lo[k]), std::abs(hi[k]));  // lower > upper: free
 			}
-			a_reach = std::min(far.length(), 100.0f);
+			a_reach = std::min(extent.length(), 100.0f);
 			a_joint->getAngularLowerLimit(lo);
 			a_joint->getAngularUpperLimit(hi);
 			for (int k = 0; k < 3; ++k) {
-				far[k] = lo[k] > hi[k] ? SIMD_PI : std::max(std::abs(lo[k]), std::abs(hi[k]));
+				extent[k] = lo[k] > hi[k] ? SIMD_PI : std::max(std::abs(lo[k]), std::abs(hi[k]));
 			}
-			a_turn = std::min(far.length(), SIMD_PI);
+			a_turn = std::min(extent.length(), SIMD_PI);
 		};
 		std::vector<Parent> order;
 		std::unordered_set<const btRigidBody*> placed;
@@ -244,16 +244,16 @@ namespace FO4SMP
 			const float distance = off.length();
 			const float maxDistance = p.reach + kJointSlack;
 			const float maxAngle = std::min(p.turn + kJointTurn, SIMD_PI);
-			const bool far = distance > maxDistance;
+			const bool tooFar = distance > maxDistance;
 			const bool turned = angle > maxAngle;
-			if (!far && !turned) {
+			if (!tooFar && !turned) {
 				continue;
 			}
 			if (WillReport(p.body)) ReportNonFinite(p.body, false, std::format("{} from its joint's rest pose: {:.1f} units (allowed {:.1f}), {:.0f} degrees (allowed {:.0f})",
-				far && turned ? "far and turned" : far ? "far" : "turned", distance, maxDistance, angle * SIMD_DEGS_PER_RAD,
+				tooFar && turned ? "far and turned" : tooFar ? "far" : "turned", distance, maxDistance, angle * SIMD_DEGS_PER_RAD,
 				maxAngle * SIMD_DEGS_PER_RAD));
 			++_bonesClamped;
-			if (far) {
+			if (tooFar) {
 				const btVector3 dir = off / distance;
 				t.setOrigin(expected.getOrigin() + dir * maxDistance);
 				auto v = p.body->getLinearVelocity();
