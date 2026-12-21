@@ -6,10 +6,17 @@ cmake_minimum_required(VERSION 3.25)
 # console. Milestone 2: one hook steps the physics world every frame (see FO4_PORT.md).
 
 project(
+
 	FO4SMP
 	VERSION 1.1.0
 	LANGUAGES CXX
 )
+
+# MSVC 14.52 (cl 19.52) builds a plugin whose physics blow up (bone speeds reach infinity); 14.51 is tested.
+if(MSVC AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 19.52)
+	message(WARNING "4SMP: MSVC ${CMAKE_CXX_COMPILER_VERSION} is untested and 14.52 breaks the physics. Install the MSVC 14.51 "
+		"toolset and build with build.bat (it picks 14.51), or from a prompt set up with vcvars64.bat -vcvars_ver=14.51.")
+endif()
 
 # Release names are V1, V2, V3...; a fix after a release adds .1, .2... (V1.1, V1.2). FO4SMP_RELEASE_NAME is what the
 # log, the console and the archive show. The numeric version above is what F4SE reads: V1 = 1.0.0, V1.1 = 1.1.0, V2 = 2.0.0.

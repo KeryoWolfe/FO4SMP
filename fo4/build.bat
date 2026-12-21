@@ -5,7 +5,7 @@ rem   build.bat            pull and build
 rem   build.bat zip        pull, build and make the release archives (build\release\4SMP-V<n>.zip)
 rem   build.bat nopull     build without pulling (add zip to also make the archives)
 rem   build.bat clean      delete build\release first (a full rebuild; the deploy folders must be set again)
-rem   set FO4SMP_MSVC=14.51 first to build with that MSVC toolset (it must be installed) instead of the newest
+rem   MSVC 14.51 is used when installed (14.52 breaks the physics); set FO4SMP_MSVC=<version> to pick another
 setlocal EnableExtensions
 cd /d "%~dp0"
 
@@ -32,6 +32,8 @@ set "VSDIR="
 for /f "usebackq delims=" %%I in (`call "%VSWHERE%" -latest -prerelease -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSDIR=%%I"
 if not defined VSDIR goto :no_vs
 echo [build] Setting up the x64 tools from %VSDIR%
+rem MSVC 14.52 miscompiles the physics (bones reach infinite speed); 14.51 is the tested toolset, used when installed.
+if not defined FO4SMP_MSVC if exist "%VSDIR%\VC\Tools\MSVC\14.51.*" set "FO4SMP_MSVC=14.51"
 set "VCVARS_VER="
 if defined FO4SMP_MSVC set "VCVARS_VER=-vcvars_ver=%FO4SMP_MSVC%"
 if defined FO4SMP_MSVC echo [build] MSVC toolset %FO4SMP_MSVC% requested
