@@ -102,6 +102,20 @@ namespace FO4SMP
 				step.maxImpulse = std::max(step.maxImpulse, point.getAppliedImpulse());
 			}
 		}
+		// A bone the solve just made non-finite (or absurdly fast) is reported here, while its contacts still exist: they
+		// are cleared next, before integrateTransforms' own report (21 December 2026: that one always showed 0 contacts).
+		for (int i = 0; i < m_nonStaticRigidBodies.size(); ++i) {
+			auto* body = m_nonStaticRigidBodies[i];
+			if (body->isStaticOrKinematicObject()) {
+				continue;
+			}
+			const auto& v = body->getLinearVelocity();
+			const auto& w = body->getAngularVelocity();
+			const float v2 = v.length2(), w2 = w.length2();
+			if (!std::isfinite(v2) || !std::isfinite(w2) || v2 > 1e10f) {
+				ReportNonFinite(body, false);
+			}
+		}
 		// As SkinnedMeshWorld: the HDT manifolds are recreated every substep; clear them to prevent stale data.
 		static_cast<hdt::CollisionDispatcher*>(m_dispatcher1)->clearAllManifold();
 	}
