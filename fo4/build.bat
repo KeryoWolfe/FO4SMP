@@ -5,7 +5,7 @@ rem   build.bat            pull and build
 rem   build.bat zip        pull, build and make the release archives (build\release\4SMP-V<n>.zip)
 rem   build.bat nopull     build without pulling (add zip to also make the archives)
 rem   build.bat clean      delete build\release first (a full rebuild; the deploy folders must be set again)
-rem   MSVC 14.51 is used when installed (14.52 breaks the physics); set FO4SMP_MSVC=<version> to pick another
+rem   MSVC 14.44 (VS 2022 toolset, as FSMP pins) is used when installed, else 14.51; set FO4SMP_MSVC=<version> to pick another
 setlocal EnableExtensions
 cd /d "%~dp0"
 
@@ -32,7 +32,11 @@ set "VSDIR="
 for /f "usebackq delims=" %%I in (`call "%VSWHERE%" -latest -prerelease -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSDIR=%%I"
 if not defined VSDIR goto :no_vs
 echo [build] Setting up the x64 tools from %VSDIR%
-rem MSVC 14.52 miscompiles the physics (bones reach infinite speed); 14.51 is the tested toolset, used when installed.
+rem MSVC 14.5x (VS 2026) builds a Bullet whose solver gives wrong answers: 21 December 2026, a captured blowup replayed
+rem in the game reproduced the same 1e12 speeds from the same inputs, while Bullet built by GCC solves it to ~13 units/s.
+rem FSMP pins 14.44 (VS 2022's toolset) for the same reason ("building the dependencies with 14.50 destabilised the
+rem physics"), so 14.44 comes first; 14.51 (less broken than 14.52) is the fallback.
+if not defined FO4SMP_MSVC if exist "%VSDIR%\VC\Tools\MSVC\14.44.*" set "FO4SMP_MSVC=14.44"
 if not defined FO4SMP_MSVC if exist "%VSDIR%\VC\Tools\MSVC\14.51.*" set "FO4SMP_MSVC=14.51"
 set "VCVARS_VER="
 if defined FO4SMP_MSVC set "VCVARS_VER=-vcvars_ver=%FO4SMP_MSVC%"

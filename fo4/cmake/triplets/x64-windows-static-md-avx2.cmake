@@ -16,4 +16,7 @@ string(APPEND VCPKG_C_FLAGS " /arch:AVX2")
 # build.bat's FO4SMP_MSVC (e.g. 14.51) pins the dependencies to the same toolset as the plugin.
 if(DEFINED ENV{FO4SMP_MSVC})
 	set(VCPKG_PLATFORM_TOOLSET_VERSION "$ENV{FO4SMP_MSVC}")
+	if("$ENV{FO4SMP_MSVC}" MATCHES "^14\\.4")
+		set(VCPKG_PLATFORM_TOOLSET v143)  # VS 2022's toolset family, installed side by side in VS 2026 (as FSMP's pin)
+	endif()
 endif()
