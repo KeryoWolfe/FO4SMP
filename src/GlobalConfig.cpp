@@ -124,6 +124,7 @@ namespace hdt
 		c.maxSubSteps = clampv(read(solver, "maxSubSteps", c.maxSubSteps), 1, 60);
 		c.singleThreaded = read(solver, "singleThreaded", c.singleThreaded);
 		c.brokenBoneNet = read(solver, "brokenBoneNet", c.brokenBoneNet);
+		c.simdSolver = read(solver, "simdSolver", c.simdSolver);
 
 		// --- wind ---
 		c.windEnabled = read(wind, "enabled", c.windEnabled);
@@ -217,6 +218,8 @@ namespace hdt
 		w.Bool(c.singleThreaded);
 		w.Key("brokenBoneNet");
 		w.Bool(c.brokenBoneNet);
+		w.Key("simdSolver");
+		w.Bool(c.simdSolver);
 		w.EndObject();
 
 		w.Key("wind");

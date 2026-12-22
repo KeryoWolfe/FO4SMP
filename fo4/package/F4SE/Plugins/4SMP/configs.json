@@ -24,7 +24,8 @@
     "min-fps": 60,
     "maxSubSteps": 4,
     "singleThreaded": false,
-    "brokenBoneNet": true
+    "brokenBoneNet": true,
+    "simdSolver": false
   },
   "wind": {
     "enabled": false,

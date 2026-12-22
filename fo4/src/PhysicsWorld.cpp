@@ -643,8 +643,18 @@ namespace FO4SMP
 		// Test switch (21 December 2026): islands are solved in parallel on Bullet's TBB scheduler; this solves them one
 		// at a time, to tell a threading fault from a numerical one.
 		btSetTaskScheduler(a_config.singleThreaded ? btGetSequentialTaskScheduler() : btGetTBBTaskScheduler());
-		logger::info("Solver: {}, broken-bone net {}", a_config.singleThreaded ? "single-threaded" : "multi-threaded",
-			_brokenBoneNet ? "on" : "off");
+		// 21 December 2026: three captured breast blowups, replayed outside the game in Bullet 3.25 built with GCC,
+		// solve to 25-34 units/s with both Bullet's plain row solver and an emulation of its SSE4.1/FMA3 one; the game's
+		// solve of the same inputs gave 4e7-1.7e9. The Windows build alone uses Bullet's hand-written SIMD row solver
+		// (SOLVER_SIMD), and how badly the game broke changed with the compiler (MSVC 14.52 far worse than 14.51), so
+		// the plain row solver is the default.
+		if (a_config.simdSolver) {
+			getSolverInfo().m_solverMode |= SOLVER_SIMD;
+		} else {
+			getSolverInfo().m_solverMode &= ~SOLVER_SIMD;
+		}
+		logger::info("Solver: {}, {} row solver, broken-bone net {}", a_config.singleThreaded ? "single-threaded" : "multi-threaded",
+			a_config.simdSolver ? "SIMD" : "plain", _brokenBoneNet ? "on" : "off");
 		getSolverInfo().m_numIterations = a_config.numIterations;
 		getSolverInfo().m_erp = a_config.erp;
 		m_enableWind = a_config.windEnabled;

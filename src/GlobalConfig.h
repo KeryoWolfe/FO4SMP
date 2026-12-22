@@ -47,7 +47,8 @@ namespace hdt
 		int minFps = 60;  // JSON/XML tag "min-fps"
 		int maxSubSteps = 4;
 		bool singleThreaded = false;  // Fallout 4 port: Bullet solves its islands one at a time (a test switch)
-		bool brokenBoneNet = true;    // Fallout 4 port: stop bones the solve breaks (PhysicsWorld::solveConstraints)
+		bool brokenBoneNet = true;
+		bool simdSolver = false;      // Fallout 4 port: Bullet's SSE4.1/FMA3 row solver (21 December 2026: off, see PhysicsWorld::Apply)    // Fallout 4 port: stop bones the solve breaks (PhysicsWorld::solveConstraints)
 
 		// --- <wind> ---
 		bool windEnabled = true;  // JSON/XML tag wind."enabled"
