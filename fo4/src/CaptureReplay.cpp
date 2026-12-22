@@ -128,6 +128,9 @@ struct BodyRec
 			rb->clearForces();
 			rb->applyCentralForce(r.force / (r.linFactor.fuzzyZero() ? btVector3(1, 1, 1) : r.linFactor));
 			rb->applyTorque(r.torque / (r.angFactor.fuzzyZero() ? btVector3(1, 1, 1) : r.angFactor));
+			// Bullet built thread-safe (as the game's is) looks animated bodies up by their slot in a world's array; these
+			// aren't in a world, so each gets its own slot (21 December 2026: slot -1 read before an array and crashed).
+			rb->setWorldArrayIndex(static_cast<int>(bodies.size()));
 			rb->setLinearVelocity(r.lv);
 			rb->setAngularVelocity(r.av);
 			bodies.push_back(std::move(rb));
