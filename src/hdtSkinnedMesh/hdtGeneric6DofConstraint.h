@@ -17,6 +17,8 @@ namespace hdt
 
 		void scaleConstraint() override;
 
+		int getFlags6Dof() const { return m_flags; }  // Fallout 4 port: for physics captures
+
 	private:
 	};
 }

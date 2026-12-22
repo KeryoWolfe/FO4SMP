@@ -43,6 +43,7 @@ namespace
 		auto path = std::optional<std::filesystem::path>{ std::filesystem::path{ documents } };
 		*path /= std::format("My Games/{}/F4SE/{}.log", F4SE::GetSaveFolderName(), Version::PROJECT);
 
+		FO4SMP::PhysicsWorld::SetCaptureDir(path->parent_path());
 		auto sink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(path->string(), true);
 		auto log = std::make_shared<spdlog::logger>("global", std::move(sink));
 		log->set_level(spdlog::level::info);

@@ -6,6 +6,8 @@
 
 #include "GlobalConfig.h"
 #include <LinearMath/btThreads.h>
+#include <fstream>
+#include "hdtSkinnedMesh/hdtGeneric6DofConstraint.h"
 #include "game/Fo4ConvertNi.h"
 #include "game/Fo4Settings.h"
 #include "game/Fo4System.h"
@@ -61,8 +63,10 @@ namespace FO4SMP
 		}
 		// Before the solve: split impulse moves bodies during it (see integrateTransforms).
 		_substepStart.resize(m_nonStaticRigidBodies.size());
+		_substepVel.resize(m_nonStaticRigidBodies.size());
 		for (int i = 0; i < m_nonStaticRigidBodies.size(); ++i) {
 			_substepStart[i] = m_nonStaticRigidBodies[i]->getWorldTransform();
+			_substepVel[i] = { m_nonStaticRigidBodies[i]->getLinearVelocity(), m_nonStaticRigidBodies[i]->getAngularVelocity() };
 		}
 		_jointsOn.resize(m_constraints.size());
 		for (int i = 0; i < m_constraints.size(); ++i) {
@@ -118,6 +122,9 @@ namespace FO4SMP
 			const auto& w = body->getAngularVelocity();
 			const float v2 = v.length2(), w2 = w.length2();
 			if (!std::isfinite(v2) || !std::isfinite(w2) || v2 > kSolveRunaway * kSolveRunaway) {
+				if (_captures < kMaxCaptures) {
+					WriteCapture(body, a_solverInfo);  // before the net changes anything
+				}
 				ReportNonFinite(body, false);
 				if (!_brokenBoneNet) {
 					continue;
@@ -300,6 +307,190 @@ namespace FO4SMP
 	// Diagnostic (16 December 2026): a non-finite velocity can only come from a division by (near) zero in the solver, so
 	// one joint or body is degenerate. The first times it happens (up to 40 per session), log the body and every joint it
 	// is in: the other body, whether it is animated, both bodies' inverse mass and inertia, and the joint's impulse.
+	void PhysicsWorld::WriteCapture(btRigidBody* a_body, const btContactSolverInfo& a_info)
+	{
+		++_captures;  // counted even if the write fails, so a bad folder can't make this run every substep
+		if (s_captureDir.empty()) {
+			return;
+		}
+		// Index of each non-static body, for its state before the solve.
+		std::unordered_map<const btCollisionObject*, int> slot;
+		for (int i = 0; i < m_nonStaticRigidBodies.size(); ++i) {
+			slot.emplace(m_nonStaticRigidBodies[i], i);
+		}
+		// The broken bone's group: simulated bodies linked by joints that were on before the solve, or by contacts.
+		// Animated bodies are included but not followed (they don't pass impulses on).
+		auto* d = getDispatcher();
+		std::vector<const btRigidBody*> bodies{ a_body };
+		std::unordered_map<const btRigidBody*, int> index{ { a_body, 0 } };
+		for (std::size_t q = 0; q < bodies.size() && bodies.size() < 400; ++q) {
+			const auto* rb = bodies[q];
+			if (rb->isStaticOrKinematicObject()) {
+				continue;
+			}
+			auto add = [&](const btRigidBody* a_other) {
+				if (a_other && index.emplace(a_other, static_cast<int>(bodies.size())).second) {
+					bodies.push_back(a_other);
+				}
+			};
+			for (int c = 0; c < m_constraints.size(); ++c) {
+				const auto* con = m_constraints[c];
+				if (c < static_cast<int>(_jointsOn.size()) && !_jointsOn[c]) {
+					continue;
+				}
+				if (&con->getRigidBodyA() == rb) {
+					add(&con->getRigidBodyB());
+				} else if (&con->getRigidBodyB() == rb) {
+					add(&con->getRigidBodyA());
+				}
+			}
+			for (int m = 0; d && m < d->getNumManifolds(); ++m) {
+				const auto* mf = d->getManifoldByIndexInternal(m);
+				if (mf->getNumContacts() == 0) {
+					continue;
+				}
+				if (mf->getBody0() == rb) {
+					add(btRigidBody::upcast(mf->getBody1()));
+				} else if (mf->getBody1() == rb) {
+					add(btRigidBody::upcast(mf->getBody0()));
+				}
+			}
+		}
+
+		const auto path = s_captureDir / std::format("4SMP-capture-{}.txt", _captures);
+		std::ofstream out(path, std::ios::trunc);
+		if (!out) {
+			logger::warn("Physics capture: couldn't write {}", path.string());
+			return;
+		}
+		auto f = [](float a_v) { return std::format("{:.9g}", a_v); };
+		auto v3 = [&](const btVector3& a_v) { return f(a_v.x()) + " " + f(a_v.y()) + " " + f(a_v.z()); };
+		auto xf = [&](const btTransform& a_t) {
+			const auto q = a_t.getRotation();
+			return v3(a_t.getOrigin()) + " " + f(q.x()) + " " + f(q.y()) + " " + f(q.z()) + " " + f(q.w());
+		};
+		auto name = [](const btRigidBody* a_rb) {
+			auto* b = static_cast<hdt::SkinnedMeshBone*>(a_rb->getUserPointer());
+			std::string n = b ? std::string(b->m_name.c_str()) : std::string("?");
+			for (auto& ch : n) {
+				if (ch == ' ') {
+					ch = '_';
+				}
+			}
+			return n;
+		};
+
+		out << "4SMP-CAPTURE 1\n";
+		out << "# One physics substep, written when the solve broke body 0. Bodies are before the solve.\n";
+		out << "# SOLVER timeStep numIterations erp globalCfm splitImpulse splitImpulsePenetrationThreshold splitImpulseTurnErp"
+			   " linearSlop warmstartingFactor solverMode sor tau damping friction restitution maxErrorReduction frictionERP"
+			   " frictionCFM restingContactRestitutionThreshold maxGyroscopicForce leastSquaresResidualThreshold"
+			   " restitutionVelocityThreshold numNonContactInnerIterations\n";
+		out << "SOLVER " << f(a_info.m_timeStep) << ' ' << a_info.m_numIterations << ' ' << f(a_info.m_erp) << ' '
+			<< f(a_info.m_globalCfm) << ' ' << a_info.m_splitImpulse << ' ' << f(a_info.m_splitImpulsePenetrationThreshold)
+			<< ' ' << f(a_info.m_splitImpulseTurnErp) << ' ' << f(a_info.m_linearSlop) << ' ' << f(a_info.m_warmstartingFactor)
+			<< ' ' << a_info.m_solverMode << ' ' << f(a_info.m_sor) << ' ' << f(a_info.m_tau) << ' ' << f(a_info.m_damping)
+			<< ' ' << f(a_info.m_friction) << ' ' << f(a_info.m_restitution) << ' ' << f(a_info.m_maxErrorReduction) << ' '
+			<< f(a_info.m_frictionERP) << ' ' << f(a_info.m_frictionCFM) << ' ' << a_info.m_restingContactRestitutionThreshold
+			<< ' ' << f(a_info.m_maxGyroscopicForce) << ' ' << f(a_info.m_leastSquaresResidualThreshold) << ' '
+			<< f(a_info.m_restitutionVelocityThreshold) << ' ' << a_info.m_numNonContactInnerIterations << "\n";
+		out << "# BODY index name kinematic invMass invInertiaDiagLocal(3) transform(origin 3, quat xyzw) linVel(3) angVel(3)"
+			   " linearDamping angularDamping linearFactor(3) angularFactor(3) totalForce(3) totalTorque(3) gravity(3) flags"
+			   " | after the solve: transform linVel angVel\n";
+		for (std::size_t b = 0; b < bodies.size(); ++b) {
+			const auto* rb = bodies[b];
+			const auto s = slot.find(rb);
+			const bool have = s != slot.end() && s->second < static_cast<int>(_substepStart.size()) &&
+			                  s->second < static_cast<int>(_substepVel.size());
+			const btTransform& t0 = have ? _substepStart[s->second] : rb->getWorldTransform();
+			const btVector3& lv0 = have ? _substepVel[s->second].first : rb->getLinearVelocity();
+			const btVector3& av0 = have ? _substepVel[s->second].second : rb->getAngularVelocity();
+			out << "BODY " << b << ' ' << name(rb) << ' ' << (rb->isStaticOrKinematicObject() ? 1 : 0) << ' '
+				<< f(rb->getInvMass()) << ' ' << v3(rb->getInvInertiaDiagLocal()) << ' ' << xf(t0) << ' ' << v3(lv0) << ' '
+				<< v3(av0) << ' ' << f(rb->getLinearDamping()) << ' ' << f(rb->getAngularDamping()) << ' '
+				<< v3(rb->getLinearFactor()) << ' ' << v3(rb->getAngularFactor()) << ' ' << v3(rb->getTotalForce()) << ' '
+				<< v3(rb->getTotalTorque()) << ' ' << v3(rb->getGravity()) << ' ' << rb->getFlags() << " | "
+				<< xf(rb->getWorldTransform()) << ' ' << v3(rb->getLinearVelocity()) << ' ' << v3(rb->getAngularVelocity())
+				<< "\n";
+		}
+		out << "# JOINT bodyA bodyB enabledBeforeSolve enabledNow type rotateOrder flags breakingImpulse overrideIterations"
+			   " frameA(7) frameB(7)\n";
+		out << "#   LIN axis lo hi bounce stopERP stopCFM motorERP motorCFM enableMotor servo servoTarget targetVelocity"
+			   " maxMotorForce enableSpring stiffness stiffnessLimited damping dampingLimited equilibrium\n";
+		out << "#   ANG axis (same fields)\n";
+		int joints = 0;
+		for (int c = 0; c < m_constraints.size(); ++c) {
+			auto* con = m_constraints[c];
+			const auto a = index.find(&con->getRigidBodyA());
+			const auto bb = index.find(&con->getRigidBodyB());
+			if (a == index.end() || bb == index.end()) {
+				continue;
+			}
+			const bool before = c < static_cast<int>(_jointsOn.size()) ? _jointsOn[c] != 0 : con->isEnabled();
+			const int type = static_cast<int>(con->getConstraintType());
+			if (con->getConstraintType() != D6_SPRING_2_CONSTRAINT_TYPE) {
+				out << "JOINT_OTHER " << a->second << ' ' << bb->second << ' ' << before << ' ' << con->isEnabled() << ' '
+					<< type << "\n";
+				continue;
+			}
+			auto* j = static_cast<btGeneric6DofSpring2Constraint*>(con);
+			auto* hj = dynamic_cast<hdt::Generic6DofConstraint*>(con);
+			out << "JOINT " << a->second << ' ' << bb->second << ' ' << before << ' ' << con->isEnabled() << ' ' << type << ' '
+				<< static_cast<int>(j->getRotationOrder()) << ' ' << (hj ? hj->getFlags6Dof() : -1) << ' '
+				<< f(con->getBreakingImpulseThreshold()) << ' ' << con->getOverrideNumSolverIterations() << ' '
+				<< xf(j->getFrameOffsetA()) << ' ' << xf(j->getFrameOffsetB()) << "\n";
+			const auto* lm = j->getTranslationalLimitMotor();
+			for (int k = 0; k < 3; ++k) {
+				out << "LIN " << k << ' ' << f(lm->m_lowerLimit[k]) << ' ' << f(lm->m_upperLimit[k]) << ' ' << f(lm->m_bounce[k])
+					<< ' ' << f(lm->m_stopERP[k]) << ' ' << f(lm->m_stopCFM[k]) << ' ' << f(lm->m_motorERP[k]) << ' '
+					<< f(lm->m_motorCFM[k]) << ' ' << lm->m_enableMotor[k] << ' ' << lm->m_servoMotor[k] << ' '
+					<< f(lm->m_servoTarget[k]) << ' ' << f(lm->m_targetVelocity[k]) << ' ' << f(lm->m_maxMotorForce[k]) << ' '
+					<< lm->m_enableSpring[k] << ' ' << f(lm->m_springStiffness[k]) << ' ' << lm->m_springStiffnessLimited[k]
+					<< ' ' << f(lm->m_springDamping[k]) << ' ' << lm->m_springDampingLimited[k] << ' '
+					<< f(lm->m_equilibriumPoint[k]) << "\n";
+			}
+			for (int k = 0; k < 3; ++k) {
+				const auto* rm = j->getRotationalLimitMotor(k);
+				out << "ANG " << k << ' ' << f(rm->m_loLimit) << ' ' << f(rm->m_hiLimit) << ' ' << f(rm->m_bounce) << ' '
+					<< f(rm->m_stopERP) << ' ' << f(rm->m_stopCFM) << ' ' << f(rm->m_motorERP) << ' ' << f(rm->m_motorCFM) << ' '
+					<< rm->m_enableMotor << ' ' << rm->m_servoMotor << ' ' << f(rm->m_servoTarget) << ' '
+					<< f(rm->m_targetVelocity) << ' ' << f(rm->m_maxMotorForce) << ' ' << rm->m_enableSpring << ' '
+					<< f(rm->m_springStiffness) << ' ' << rm->m_springStiffnessLimited << ' ' << f(rm->m_springDamping) << ' '
+					<< rm->m_springDampingLimited << ' ' << f(rm->m_equilibriumPoint) << "\n";
+			}
+			++joints;
+		}
+		out << "# MANIFOLD body0 body1 contactBreakingThreshold contactProcessingThreshold count\n";
+		out << "#   POINT localA(3) localB(3) worldOnA(3) worldOnB(3) normalOnB(3) distance friction rollingFriction"
+			   " spinningFriction restitution flags stiffnessOrCFM dampingOrERP frictionCFM partId0 partId1 index0 index1"
+			   " appliedImpulseAfterSolve\n";
+		int points = 0;
+		for (int m = 0; d && m < d->getNumManifolds(); ++m) {
+			const auto* mf = d->getManifoldByIndexInternal(m);
+			const auto a = index.find(btRigidBody::upcast(mf->getBody0()));
+			const auto bb = index.find(btRigidBody::upcast(mf->getBody1()));
+			if (mf->getNumContacts() == 0 || a == index.end() || bb == index.end()) {
+				continue;
+			}
+			out << "MANIFOLD " << a->second << ' ' << bb->second << ' ' << f(mf->getContactBreakingThreshold()) << ' '
+				<< f(mf->getContactProcessingThreshold()) << ' ' << mf->getNumContacts() << "\n";
+			for (int k = 0; k < mf->getNumContacts(); ++k) {
+				const auto& pt = mf->getContactPoint(k);
+				out << "POINT " << v3(pt.m_localPointA) << ' ' << v3(pt.m_localPointB) << ' ' << v3(pt.m_positionWorldOnA) << ' '
+					<< v3(pt.m_positionWorldOnB) << ' ' << v3(pt.m_normalWorldOnB) << ' ' << f(pt.m_distance1) << ' '
+					<< f(pt.m_combinedFriction) << ' ' << f(pt.m_combinedRollingFriction) << ' '
+					<< f(pt.m_combinedSpinningFriction) << ' ' << f(pt.m_combinedRestitution) << ' ' << pt.m_contactPointFlags
+					<< ' ' << f(pt.m_combinedContactStiffness1) << ' ' << f(pt.m_combinedContactDamping1) << ' '
+					<< f(pt.m_frictionCFM) << ' ' << pt.m_partId0 << ' ' << pt.m_partId1 << ' ' << pt.m_index0 << ' '
+					<< pt.m_index1 << ' ' << f(pt.m_appliedImpulse) << "\n";
+				++points;
+			}
+		}
+		out << "END\n";
+		logger::warn("Physics capture {} written ({}: {} bodies, {} joints, {} contacts): {}", _captures, name(a_body),
+			bodies.size(), joints, points, path.string());
+	}
+
 	void PhysicsWorld::ReportNonFinite(btRigidBody* a_body, bool a_push)
 	{
 		auto name = [](const btRigidBody* a_rb) {

@@ -2,6 +2,7 @@
 
 #include "hdtSkinnedMesh/hdtSkinnedMeshWorld.h"
 
+#include <filesystem>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -27,6 +28,9 @@ namespace FO4SMP
 		// Copies the solver and wind settings into the world (the part of FSMP's applyConfig that
 		// touches SkyrimPhysicsWorld).
 		void Apply(const hdt::GlobalConfig& a_config);
+
+		// Folder for physics captures (4SMP-capture-N.txt), set with the log's.
+		static void SetCaptureDir(const std::filesystem::path& a_dir) { s_captureDir = a_dir; }
 
 		// Steps the world once through 1/60 s (milestone 1's smoke test). Returns milliseconds.
 		double SmokeStep();
@@ -84,6 +88,15 @@ namespace FO4SMP
 		std::unordered_map<std::string, LimitTally> _limitedBones;  // since the last load report, by bone name
 		void NoteLimited(btRigidBody* a_body, bool a_push, float a_speed);
 		void ReportNonFinite(btRigidBody* a_body, bool a_push);
+
+		// Physics captures (21 December 2026): when the solve breaks a bone, everything the solver was given for that
+		// bone's group (bodies before the solve, joints, contacts, solver settings) is written to a text file, to be
+		// replayed outside the game. The first few per session only.
+		inline static std::filesystem::path s_captureDir;
+		std::vector<std::pair<btVector3, btVector3>> _substepVel;  // m_nonStaticRigidBodies' velocities before the solve
+		int _captures = 0;
+		static constexpr int kMaxCaptures = 3;
+		void WriteCapture(btRigidBody* a_body, const btContactSolverInfo& a_info);
 
 		void ApplyLeash();
 		static constexpr float kLeash = 6.0f;          // game units a joint may stretch past its rest length
