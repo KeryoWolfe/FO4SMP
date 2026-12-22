@@ -96,6 +96,7 @@ namespace FO4SMP
 		std::vector<std::pair<btVector3, btVector3>> _substepVel;  // m_nonStaticRigidBodies' velocities before the solve
 		int _captures = 0;
 		static constexpr int kMaxCaptures = 3;
+		static constexpr float kCaptureFarFromJoint = 50.0f;  // units: a bone this far from a joint partner before the solve isn't captured
 		void WriteCapture(btRigidBody* a_body, const btContactSolverInfo& a_info);
 
 		void ApplyLeash();

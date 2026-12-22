@@ -310,10 +310,33 @@ namespace FO4SMP
 	// is in: the other body, whether it is animated, both bodies' inverse mass and inertia, and the joint's impulse.
 	void PhysicsWorld::WriteCapture(btRigidBody* a_body, const btContactSolverInfo& a_info)
 	{
-		++_captures;  // counted even if the write fails, so a bad folder can't make this run every substep
 		if (s_captureDir.empty()) {
 			return;
 		}
+		// Not a solver breakdown when the bone was already far from a joint partner before the solve (22 December 2026:
+		// all three captures went to face bones 110,000 units from their anchors, left behind like a teleport, and a
+		// later penis blowup got none). Correct Bullet throws those too; the explosion check deals with them.
+		{
+			std::unordered_map<const btCollisionObject*, int> at;
+			for (int i = 0; i < m_nonStaticRigidBodies.size(); ++i) {
+				at.emplace(m_nonStaticRigidBodies[i], i);
+			}
+			auto startOf = [&](const btRigidBody* a_rb) -> btVector3 {
+				const auto it = at.find(a_rb);
+				return it != at.end() && it->second < static_cast<int>(_substepStart.size()) ? _substepStart[it->second].getOrigin()
+				                                                                              : a_rb->getWorldTransform().getOrigin();
+			};
+			const btVector3 here = startOf(a_body);
+			for (int c = 0; c < m_constraints.size(); ++c) {
+				const auto* con = m_constraints[c];
+				const btRigidBody* other = &con->getRigidBodyA() == a_body ? &con->getRigidBodyB() :
+				                           &con->getRigidBodyB() == a_body ? &con->getRigidBodyA() : nullptr;
+				if (other && (startOf(other) - here).length() > kCaptureFarFromJoint) {
+					return;
+				}
+			}
+		}
+		++_captures;  // counted even if the write fails, so a bad folder can't make this run every substep
 		// Index of each non-static body, for its state before the solve.
 		std::unordered_map<const btCollisionObject*, int> slot;
 		for (int i = 0; i < m_nonStaticRigidBodies.size(); ++i) {
