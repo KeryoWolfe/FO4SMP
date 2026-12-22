@@ -90,6 +90,8 @@ add_library(
 	src/AddressCheck.h
 	src/AttachHook.cpp
 	src/AttachHook.h
+	src/CaptureReplay.cpp
+	src/CaptureReplay.h
 	src/Config.cpp
 	src/Config.h
 	src/Console.cpp

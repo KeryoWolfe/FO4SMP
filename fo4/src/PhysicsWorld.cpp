@@ -7,6 +7,7 @@
 #include "GlobalConfig.h"
 #include <LinearMath/btThreads.h>
 #include <fstream>
+#include "CaptureReplay.h"
 #include "hdtSkinnedMesh/hdtGeneric6DofConstraint.h"
 #include "game/Fo4ConvertNi.h"
 #include "game/Fo4Settings.h"
@@ -487,8 +488,11 @@ namespace FO4SMP
 			}
 		}
 		out << "END\n";
+		out.close();
 		logger::warn("Physics capture {} written ({}: {} bodies, {} joints, {} contacts): {}", _captures, name(a_body),
 			bodies.size(), joints, points, path.string());
+		// Solved again here, from the file, by a fresh solver: same inputs, the game's build of Bullet.
+		logger::warn("Physics capture {} replayed in the game: {}", _captures, ReplayCapture(path, a_info));
 	}
 
 	void PhysicsWorld::ReportNonFinite(btRigidBody* a_body, bool a_push)
