@@ -165,7 +165,7 @@ if(MSVC)
 	target_link_options("${PROJECT_NAME}" PRIVATE /DEBUG:FULL "$<$<NOT:$<CONFIG:Debug>>:/OPT:REF;/OPT:ICF>")
 endif()
 
-# Copy the DLL, its PDB and the shipped config files into a mod folder after each build:
+# Copy the DLL, its PDB and the shipped config files into a mod folder after each build (an existing configs.json is kept):
 #   <dir>/F4SE/Plugins/4SMP.dll, <dir>/F4SE/Plugins/4SMP/configs.json, defaultBBPs.xml
 set(FO4SMP_DEPLOY_DIR "" CACHE PATH "Optional mod folder to copy the build into (e.g. an MO2 mod folder).")
 if(FO4SMP_DEPLOY_DIR)
@@ -174,7 +174,7 @@ if(FO4SMP_DEPLOY_DIR)
 		COMMAND "${CMAKE_COMMAND}" -E make_directory "${FO4SMP_DEPLOY_DIR}/F4SE/Plugins"
 		COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:${PROJECT_NAME}>" "${FO4SMP_DEPLOY_DIR}/F4SE/Plugins/"
 		COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_PDB_FILE:${PROJECT_NAME}>" "${FO4SMP_DEPLOY_DIR}/F4SE/Plugins/"
-		COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/package" "${FO4SMP_DEPLOY_DIR}"
+		COMMAND "${CMAKE_COMMAND}" "-DSRC=${CMAKE_CURRENT_SOURCE_DIR}/package" "-DDST=${FO4SMP_DEPLOY_DIR}" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/DeployPackage.cmake"
 		VERBATIM
 	)
 endif()
