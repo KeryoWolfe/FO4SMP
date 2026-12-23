@@ -34,7 +34,9 @@ namespace hdt
 		int m_depth;
 		RE::NiPointer<RE::NiNode> m_node;
 		RE::NiPointer<RE::NiNode> m_skeleton;
+		RE::NiTransform m_restLocal;  // Fallout 4: the node's local transform when the bone was made (its NIF rest pose)
 
+		static constexpr float kMaxScale = 100.0f;    // a parent scale above this is taken as a glitch too
 		static constexpr float kMinScale = 0.01f;     // a node scale below this is taken as a glitch, not a real size
 		static constexpr int   kScaleJumpFrames = 30;  // reads a >5x scale jump must hold before it is believed
 
@@ -44,6 +46,7 @@ namespace hdt
 		int m_forceUpdateType;
 		bool m_reportedBadWrite = false;
 		bool m_reportedBadScale = false;
+		bool m_reportedBadLocal = false;
 		int m_scaleJumpReads = 0;
 	};
 }

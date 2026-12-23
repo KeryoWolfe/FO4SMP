@@ -11,7 +11,7 @@
 namespace hdt
 {
 	Fo4Bone::Fo4Bone(const RE::BSFixedString& name, RE::NiNode* node, RE::NiNode* skeleton, btRigidBody::btRigidBodyConstructionInfo& ci) :
-		SkinnedMeshBone(name, ci), m_node(node), m_skeleton(skeleton)
+		SkinnedMeshBone(name, ci), m_node(node), m_skeleton(skeleton), m_restLocal(node->local)
 	{
 		if (ci.m_mass)
 			m_rig.setCollisionFlags(0);
@@ -203,6 +203,20 @@ namespace hdt
 					// same spot every frame while the head moved on (Buttons' face stretched away; 10 bones x 519
 					// frames skipped). For a node the game does update this is what it would compute anyway.
 					m_node->world = fo4::Compose(m_node->parent->world, m_node->local);
+					// 22 December 2026: if the node's local transform itself is what's wrong, composing it puts the bone
+					// back on the same far spot every frame (Commonwealth Captives men's faces stretched after a reload: a
+					// cheek bone at -16x its anchor's position, from a local transform written while the head's parent
+					// wasn't placed yet). Then it goes back to its rest pose from the NIF.
+					const auto& c = m_node->world.translate;
+					if ((btVector3(c.x, c.y, c.z) - parentPos).length() > kMaxDistanceFromParent) {
+						m_node->local = m_restLocal;
+						m_node->world = fo4::Compose(m_node->parent->world, m_node->local);
+						if (!m_reportedBadLocal) {
+							m_reportedBadLocal = true;
+							logger::warn("Bone {}: its node's local transform put it far from its parent '{}'; back to its rest pose (reported once per bone)",
+								m_name.c_str(), m_node->parent->name.c_str());
+						}
+					}
 					++g_staleNodes;
 					readTransform(RESET_PHYSICS);
 					return;
@@ -245,7 +259,19 @@ namespace hdt
 		// current parent, so the pose survives that update (one frame behind the parent's own motion).
 		// The world transform is set too, so the children updated below follow at once.
 		if (m_node->parent && !s_worldOnly) {
-			m_node->local = fo4::LocalFromWorld(m_node->parent->world, world);
+			// 22 December 2026: only from a sane parent. Right after a save loads, a head's parent node can sit unplaced
+			// for a frame (Commonwealth Captives men); a local transform worked out from it is huge, and the face
+			// stretched away for good once it was stored. Then the bone keeps last frame's local transform.
+			const auto& pw = m_node->parent->world;
+			const bool parentSane = std::isfinite(pw.scale) && pw.scale >= kMinScale && pw.scale <= kMaxScale &&
+			                        std::isfinite(pw.translate.x) && std::isfinite(pw.translate.y) && std::isfinite(pw.translate.z);
+			if (parentSane) {
+				const auto local = fo4::LocalFromWorld(pw, world);
+				const btVector3 offset(local.translate.x, local.translate.y, local.translate.z);
+				if (std::isfinite(local.scale) && offset.length() * pw.scale <= kMaxDistanceFromParent) {
+					m_node->local = local;
+				}
+			}
 		}
 		m_node->world = world;
 		updateTransformUpDown(m_node.get(), false);
