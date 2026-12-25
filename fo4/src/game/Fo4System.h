@@ -32,6 +32,7 @@ namespace hdt
 		SkinnedMeshBody* findBody(const RE::BSFixedString& name);
 		int findBoneIdx(const RE::BSFixedString& name);
 
+		static constexpr float kCarrySpeed = 700.0f;  // units/s: skeleton motion above this (vehicles, falls) carries the bones along
 		float prepareForRead(float timeStep) override;
 
 		const std::vector<RE::BSTSmartPointer<SkinnedMeshBody>>& meshes() const { return m_meshes; }

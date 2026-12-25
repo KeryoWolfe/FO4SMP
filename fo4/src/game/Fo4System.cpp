@@ -143,6 +143,33 @@ namespace hdt
 			}
 			timeStep = RESET_PHYSICS;
 		}
+		// Fallout 4 (25 December 2026): riding a Vertibird or a modded vehicle moves the skeleton fast but smoothly (well
+		// under the 200-unit jump), so every animated anchor was dragged at vehicle speed and the simulated parts trailed
+		// behind on their joints, stretched out and through the seat. The part of the skeleton's motion above running
+		// speed now moves every bone of the system with it before the step (animated and simulated alike, so the
+		// animated ones' velocities don't carry it either): the physics feels only on-foot speeds.
+		else if (m_initialized && timeStep > RESET_PHYSICS) {
+			const btVector3 moved = pos - m_lastRootPos;
+			const float speed = moved.length() / timeStep;
+			if (speed > kCarrySpeed) {
+				const btVector3 carry = moved * (1.0f - kCarrySpeed / speed);
+				for (auto& bone : m_bones) {
+					auto& rig = bone->m_rig;
+					btTransform t = rig.getWorldTransform();
+					t.setOrigin(t.getOrigin() + carry);
+					rig.setWorldTransform(t);
+					btTransform it = rig.getInterpolationWorldTransform();
+					it.setOrigin(it.getOrigin() + carry);
+					rig.setInterpolationWorldTransform(it);
+				}
+				static int s_logged = 0;
+				if (s_logged < 10) {
+					++s_logged;
+					logger::info("Physics system: the skeleton is moving at {:.0f} units/s (a vehicle or a fall); its bones are carried {:.1f} units this frame so the physics sees {:.0f} units/s (logged 10 times)",
+						speed, carry.length(), kCarrySpeed);
+				}
+			}
+		}
 		m_lastRootPos = pos;
 
 		if (!m_initialized) {
