@@ -42,8 +42,23 @@ namespace FO4SMP
 		hdt::SkinnedMeshAlgorithm::groundBoneName = "Root";
 	}
 
+	void PhysicsWorld::performDiscreteCollisionDetection()
+	{
+		const auto mark = std::chrono::steady_clock::now();
+		SkinnedMeshWorld::performDiscreteCollisionDetection();
+		_times.collision += MsSince(mark);
+	}
+
 	void PhysicsWorld::solveConstraints(btContactSolverInfo& a_solverInfo)
 	{
+		const auto solveStart = std::chrono::steady_clock::now();
+		struct SolveTimer
+		{
+			PhysicsWorld& world;
+			std::chrono::steady_clock::time_point start;
+			~SolveTimer() { world._times.solve += PhysicsWorld::MsSince(start); }
+		} solveTimer{ *this, solveStart };
+		++_times.substeps;
 		++_substeps;
 		_loadSubsteps += 1;
 		_loadManifolds += _stepManifolds;
@@ -166,6 +181,13 @@ namespace FO4SMP
 
 	void PhysicsWorld::integrateTransforms(btScalar a_timeStep)
 	{
+		const auto integrateStart = std::chrono::steady_clock::now();
+		struct IntegrateTimer
+		{
+			PhysicsWorld& world;
+			std::chrono::steady_clock::time_point start;
+			~IntegrateTimer() { world._times.integrate += PhysicsWorld::MsSince(start); }
+		} integrateTimer{ *this, integrateStart };
 		// Velocities first: a non-finite one is zeroed (FSMP's clamp lets NaN through), a fast one is scaled down.
 		for (int i = 0; i < m_nonStaticRigidBodies.size(); ++i) {
 			auto* body = m_nonStaticRigidBodies[i];
@@ -583,6 +605,15 @@ namespace FO4SMP
 		const auto steps = std::max<std::uint64_t>(_loadSubsteps, 1);
 		auto out = std::format("; world: {} system(s), {} collision object(s), {:.0f} contact pair(s) and {:.0f} contact(s) a substep",
 			m_systems.size(), m_collisionObjects.size(), double(_loadManifolds) / steps, double(_loadContacts) / steps);
+		if (_times.frames) {
+			const double f = double(_times.frames);
+			const double parts = _times.read + _times.collision + _times.solve + _times.integrate + _times.write;
+			out += std::format("; time per frame: read {:.2f} ms, collision {:.2f}, solver {:.2f}, integrate {:.2f}, write {:.2f}, other {:.2f} "
+			                   "({:.1f} substeps a frame)",
+				_times.read / f, _times.collision / f, _times.solve / f, _times.integrate / f, _times.write / f,
+				(_times.total - parts) / f, double(_times.substeps) / f);
+			_times = {};
+		}
 		if (_bonesCalmed || _jointsRestored) {
 			out += std::format("; {} broken bone(s) stopped, {} broken joint(s) switched back on", _bonesCalmed, _jointsRestored);
 			_bonesCalmed = _jointsRestored = 0;
@@ -718,7 +749,9 @@ namespace FO4SMP
 		const auto start = std::chrono::steady_clock::now();
 
 		_stepPairs.clear();
+		auto mark = std::chrono::steady_clock::now();
 		readTransform(remainingTimeStep);
+		_times.read += MsSince(mark);
 		UpdateActiveState();
 		const auto offset = ApplyTranslationOffset();
 		stepSimulation(remainingTimeStep, 0, tick);
@@ -727,9 +760,14 @@ namespace FO4SMP
 		}
 		RestoreTranslationOffset(offset);
 		_accumulatedInterval = 0.0f;
+		mark = std::chrono::steady_clock::now();
 		writeTransform();
+		_times.write += MsSince(mark);
 
-		return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+		const double ms = MsSince(start);
+		_times.total += ms;
+		++_times.frames;
+		return ms;
 	}
 
 	// Diagnostic (verbose log, 5 December 2026): once per system, where each collision body's vertices are relative

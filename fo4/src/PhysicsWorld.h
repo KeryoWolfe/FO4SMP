@@ -2,6 +2,7 @@
 
 #include "hdtSkinnedMesh/hdtSkinnedMeshWorld.h"
 
+#include <chrono>
 #include <filesystem>
 #include <string>
 #include <unordered_map>
@@ -70,6 +71,18 @@ namespace FO4SMP
 		// kMaxBoneSpin in a substep. Bullet's split impulse pushes overlapping bodies apart by moving them directly,
 		// outside their velocity, so FSMP's 1e9 velocity clamp never sees that push; this limits the total move.
 		void integrateTransforms(btScalar a_timeStep) override;
+		void performDiscreteCollisionDetection() override;
+
+		// Where each frame's physics time goes (24 December 2026, for the optimisation work), in ms since the last report.
+		struct StepTimes
+		{
+			double read = 0, collision = 0, solve = 0, integrate = 0, write = 0, total = 0;
+			std::uint64_t frames = 0, substeps = 0;
+		} _times;
+		static double MsSince(std::chrono::steady_clock::time_point a_start)
+		{
+			return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a_start).count();
+		}
 		static constexpr float kMaxBoneSpeed = 5000.0f;  // game units/s (a sprint is ~600; a vertibird well under this)
 		static constexpr float kMaxBoneSpin = 200.0f;    // rad/s
 		static constexpr float kSolveRunaway = 10000.0f;  // units/s after a solve: only a broken bone (2x the cap; 50000 let thrashing through)
