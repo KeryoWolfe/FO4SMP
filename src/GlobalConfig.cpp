@@ -125,6 +125,7 @@ namespace hdt
 		c.singleThreaded = read(solver, "singleThreaded", c.singleThreaded);
 		c.brokenBoneNet = read(solver, "brokenBoneNet", c.brokenBoneNet);
 		c.simdSolver = read(solver, "simdSolver", c.simdSolver);
+		c.backgroundStep = read(solver, "backgroundStep", c.backgroundStep);
 
 		// --- wind ---
 		c.windEnabled = read(wind, "enabled", c.windEnabled);
@@ -220,6 +221,8 @@ namespace hdt
 		w.Bool(c.brokenBoneNet);
 		w.Key("simdSolver");
 		w.Bool(c.simdSolver);
+		w.Key("backgroundStep");
+		w.Bool(c.backgroundStep);
 		w.EndObject();
 
 		w.Key("wind");

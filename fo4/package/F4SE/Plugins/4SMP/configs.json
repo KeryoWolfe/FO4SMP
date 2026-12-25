@@ -25,7 +25,8 @@
     "maxSubSteps": 4,
     "singleThreaded": false,
     "brokenBoneNet": true,
-    "simdSolver": false
+    "simdSolver": false,
+    "backgroundStep": true
   },
   "wind": {
     "enabled": false,

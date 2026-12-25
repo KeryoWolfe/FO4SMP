@@ -3,6 +3,9 @@
 #include "hdtSkinnedMesh/hdtSkinnedMeshWorld.h"
 
 #include <chrono>
+#include <thread>
+#include <condition_variable>
+#include <mutex>
 #include <filesystem>
 #include <string>
 #include <unordered_map>
@@ -35,6 +38,13 @@ namespace FO4SMP
 
 		// Steps the world once through 1/60 s (milestone 1's smoke test). Returns milliseconds.
 		double SmokeStep();
+
+		// Background stepping (25 December 2026): FinishStep waits for the step launched last frame, if any, and writes
+		// its results to the skeletons (main thread, before PlayerPhysics adds or removes systems); Step then reads the
+		// new poses and hands the step to the worker thread. WaitIdle blocks until no step is running: anything that
+		// changes the world from outside the frame step calls it first (AddSystem, RemoveSystem, Apply and the reports do).
+		double FinishStep();
+		void WaitIdle();
 
 		// One frame, as FSMP's doUpdate + writeTransform: read bone poses, step, write the simulated bones
 		// back. a_seconds is the frame's game time. Returns milliseconds spent (0 when nothing was stepped).
@@ -76,7 +86,7 @@ namespace FO4SMP
 		// Where each frame's physics time goes (24 December 2026, for the optimisation work), in ms since the last report.
 		struct StepTimes
 		{
-			double read = 0, collision = 0, solve = 0, integrate = 0, write = 0, total = 0;
+			double read = 0, collision = 0, solve = 0, integrate = 0, write = 0, total = 0, background = 0;
 			std::uint64_t frames = 0, substeps = 0;
 		} _times;
 		static double MsSince(std::chrono::steady_clock::time_point a_start)
@@ -140,6 +150,29 @@ namespace FO4SMP
 
 		float _timeTick = 1.0f / 60.0f;
 		int _maxSubSteps = 4;
+
+		// The worker thread and its one job.
+		bool _background = true;
+		std::mutex _jobMutex;
+		std::condition_variable _jobCv;
+		bool _jobPending = false;  // a step is queued or running
+		bool _haveResult = false;  // a finished step waits for FinishStep to write it
+		float _jobRemaining = 0, _jobTick = 0;
+		btVector3 _jobOffset{ 0, 0, 0 };
+		std::thread* _worker = nullptr;  // never destroyed: a joinable std::thread at process exit would call std::terminate
+		void WorkerLoop();
+		// AddSystem / RemoveSystem: waits for a running step, and drops a finished one's unwritten result (the systems it
+		// covered are changing; the next frame steps again from the skeletons).
+		void DropPendingResult()
+		{
+			WaitIdle();
+			std::scoped_lock lock(_jobMutex);
+			if (_haveResult) {
+				_haveResult = false;
+				RestoreTranslationOffset(_jobOffset);
+			}
+		}
+		void RunStep(float a_remaining, float a_tick);
 		float _accumulatedInterval = 0.0f;
 		float _averageInterval = 1.0f / 60.0f;
 	};

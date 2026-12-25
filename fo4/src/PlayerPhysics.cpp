@@ -2294,6 +2294,15 @@ namespace FO4SMP::PlayerPhysics
 	namespace
 	{
 		std::recursive_mutex g_lock;  // DynamicHDT script calls against the frame's work and step
+
+		// The lock, then no step running (25 December 2026: the step runs on a worker thread; anything that reads or
+		// changes the physics world from here waits for it. The frame hook launches steps only under g_lock, so none
+		// can start while this is held.)
+		struct WorldGuard
+		{
+			std::scoped_lock<std::recursive_mutex> lock{ g_lock };
+			WorldGuard() { PhysicsWorld::Get()->WaitIdle(); }
+		};
 	}
 
 	std::recursive_mutex& Lock()
@@ -2303,7 +2312,7 @@ namespace FO4SMP::PlayerPhysics
 
 	void Update(const hdt::DefaultBBPList& a_defaults)
 	{
-		std::scoped_lock guard{ g_lock };
+		WorldGuard guard;
 		const auto now = std::chrono::steady_clock::now();
 
 		auto& player = g_actors[0x14];
@@ -2412,21 +2421,21 @@ namespace FO4SMP::PlayerPhysics
 
 	bool HasPhysics(std::uint32_t a_formID)
 	{
-		std::scoped_lock guard{ g_lock };
+		WorldGuard guard;
 		const auto* state = Find(a_formID);
 		return state && !state->built.empty();
 	}
 
 	bool IsPlacedOnly(std::uint32_t a_formID)
 	{
-		std::scoped_lock guard{ g_lock };
+		WorldGuard guard;
 		const auto* state = Find(a_formID);
 		return state && (!state->simulate || state->suspended);
 	}
 
 	std::vector<bool> ToggleBones(std::uint32_t a_formID, const std::vector<std::string>& a_names, bool a_on)
 	{
-		std::scoped_lock guard{ g_lock };
+		WorldGuard guard;
 		std::vector<bool> previous(a_names.size(), false);
 		auto* state = Find(a_formID);
 		if (!state) {
@@ -2465,7 +2474,7 @@ namespace FO4SMP::PlayerPhysics
 
 	bool Reset(std::uint32_t a_formID, bool a_full)
 	{
-		std::scoped_lock guard{ g_lock };
+		WorldGuard guard;
 		auto* state = Find(a_formID);
 		if (!state || state->built.empty()) {
 			return false;
@@ -2501,14 +2510,14 @@ namespace FO4SMP::PlayerPhysics
 
 	std::string CurrentPhysicsFile(std::uint32_t a_formID, const std::vector<std::string>& a_models)
 	{
-		std::scoped_lock guard{ g_lock };
+		WorldGuard guard;
 		const auto original = AttachedPhysicsFile(a_formID, a_models);
 		return original.empty() ? original : PhysicsFileFor(a_formID, original);
 	}
 
 	bool SetPhysicsFile(std::uint32_t a_formID, const std::string& a_original, const std::string& a_new, bool a_persist)
 	{
-		std::scoped_lock guard{ g_lock };
+		WorldGuard guard;
 		if (a_original.empty() || a_new.empty()) {
 			return false;
 		}
@@ -2530,7 +2539,7 @@ namespace FO4SMP::PlayerPhysics
 	// The original (NIF) path that a_current replaces on this actor, or a_current itself.
 	std::string OriginalPhysicsFile(std::uint32_t a_formID, const std::string& a_current)
 	{
-		std::scoped_lock guard{ g_lock };
+		WorldGuard guard;
 		if (const auto actor = g_overrides.find(a_formID); actor != g_overrides.end()) {
 			for (const auto& [original, o] : actor->second) {
 				if (SamePath(o.path, a_current)) {
@@ -2543,7 +2552,7 @@ namespace FO4SMP::PlayerPhysics
 
 	bool UsesPhysicsFile(std::uint32_t a_formID, const std::string& a_path)
 	{
-		std::scoped_lock guard{ g_lock };
+		WorldGuard guard;
 		const auto* state = Find(a_formID);
 		if (state && std::ranges::any_of(state->built, [&](const Built& b) { return SamePath(b.file, a_path); })) {
 			return true;
@@ -2553,7 +2562,7 @@ namespace FO4SMP::PlayerPhysics
 
 	std::vector<PersistedOverride> PersistedOverrides()
 	{
-		std::scoped_lock guard{ g_lock };
+		WorldGuard guard;
 		std::vector<PersistedOverride> out;
 		for (const auto& [formID, overrides] : g_overrides) {
 			for (const auto& [original, o] : overrides) {
@@ -2567,7 +2576,7 @@ namespace FO4SMP::PlayerPhysics
 
 	void RestoreOverrides(const std::vector<PersistedOverride>& a_overrides)
 	{
-		std::scoped_lock guard{ g_lock };
+		WorldGuard guard;
 		g_overrides.clear();
 		for (const auto& o : a_overrides) {
 			g_overrides[o.formID][LowerPath(o.original)] = { o.path, true };
@@ -2584,7 +2593,7 @@ namespace FO4SMP::PlayerPhysics
 
 	void ApplySettings(const Settings& a_settings)
 	{
-		std::scoped_lock guard{ g_lock };
+		WorldGuard guard;
 		const bool faceChanged = a_settings.facePhysics && *a_settings.facePhysics != g_facePhysics;
 		g_npcPhysics = a_settings.npcPhysics.value_or(g_npcPhysics);
 		g_facePhysics = a_settings.facePhysics.value_or(g_facePhysics);
@@ -2610,7 +2619,7 @@ namespace FO4SMP::PlayerPhysics
 
 	void ResetAll(std::string_view a_why)
 	{
-		std::scoped_lock guard{ g_lock };
+		WorldGuard guard;
 		std::size_t systems = 0;
 		for (auto& [id, state] : g_actors) {
 			g_current = &state;
@@ -2638,7 +2647,7 @@ namespace FO4SMP::PlayerPhysics
 	// put back to the head part NIF's pose; they're built again when it closes. Called every frame, paused or not.
 	void CheckFaceEditor()
 	{
-		std::scoped_lock guard{ g_lock };
+		WorldGuard guard;
 		bool open = false;
 		if (auto* ui = RE::UI::GetSingleton()) {
 			static const RE::BSFixedString looksMenu{ "LooksMenu" };

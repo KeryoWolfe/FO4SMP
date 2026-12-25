@@ -602,6 +602,7 @@ namespace FO4SMP
 
 	std::string PhysicsWorld::TakeLoadReport()
 	{
+		WaitIdle();
 		const auto steps = std::max<std::uint64_t>(_loadSubsteps, 1);
 		auto out = std::format("; world: {} system(s), {} collision object(s), {:.0f} contact pair(s) and {:.0f} contact(s) a substep",
 			m_systems.size(), m_collisionObjects.size(), double(_loadManifolds) / steps, double(_loadContacts) / steps);
@@ -609,9 +610,10 @@ namespace FO4SMP
 			const double f = double(_times.frames);
 			const double parts = _times.read + _times.collision + _times.solve + _times.integrate + _times.write;
 			out += std::format("; time per frame: read {:.2f} ms, collision {:.2f}, solver {:.2f}, integrate {:.2f}, write {:.2f}, other {:.2f} "
-			                   "({:.1f} substeps a frame)",
+			                   "({:.1f} substeps a frame); {}: {:.2f} ms on the main thread, step {:.2f} ms",
 				_times.read / f, _times.collision / f, _times.solve / f, _times.integrate / f, _times.write / f,
-				(_times.total - parts) / f, double(_times.substeps) / f);
+				(_times.total + _times.background - parts) / f, double(_times.substeps) / f,
+				_background ? "background step" : "step on the main thread", _times.total / f, _times.background / f);
 			_times = {};
 		}
 		if (_bonesCalmed || _jointsRestored) {
@@ -662,6 +664,7 @@ namespace FO4SMP
 
 	std::string PhysicsWorld::TakeContactReport()
 	{
+		WaitIdle();
 		if (_pairs.empty()) {
 			_substeps = 0;
 			return {};
@@ -694,6 +697,8 @@ namespace FO4SMP
 
 	void PhysicsWorld::Apply(const hdt::GlobalConfig& a_config)
 	{
+		WaitIdle();
+		_background = a_config.backgroundStep;
 		// As FSMP's applyConfig (config.cpp) does for SkyrimPhysicsWorld.
 		_timeTick = 1.0f / static_cast<float>(std::max(1, a_config.minFps));
 		_maxSubSteps = std::max(1, a_config.maxSubSteps);
@@ -721,6 +726,7 @@ namespace FO4SMP
 
 	double PhysicsWorld::SmokeStep()
 	{
+		WaitIdle();
 		const auto start = std::chrono::steady_clock::now();
 		stepSimulation(1.0f / 60.0f, _maxSubSteps, _timeTick);
 		return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
@@ -728,8 +734,10 @@ namespace FO4SMP
 
 	double PhysicsWorld::Step(float a_seconds)
 	{
-		// FSMP's SkyrimPhysicsWorld::doUpdate / doUpdate2ndStep, on this thread (FSMP runs the second
-		// half on a task; here the whole frame is done before returning so the writes land this frame).
+		// FSMP's SkyrimPhysicsWorld::doUpdate / doUpdate2ndStep. With backgroundStep (the default), the step itself runs
+		// on the worker thread while the game makes the next frame, as FSMP runs its second half on a task; its results
+		// are written by FinishStep next frame (the bones lag the animation by one frame, as in FSMP). Without it, the
+		// whole step is done here and written this frame.
 		_MM_SET_FLUSH_ZERO_MODE(_MM_FLUSH_ZERO_ON);
 
 		_accumulatedInterval += a_seconds;
@@ -747,6 +755,8 @@ namespace FO4SMP
 		const float remainingTimeStep = std::min(_accumulatedInterval, tick * static_cast<float>(_maxSubSteps));
 
 		const auto start = std::chrono::steady_clock::now();
+		FinishStep();  // normally the frame hook already has (before PlayerPhysics changes the systems); a result left
+		               // unwritten would otherwise keep its translation offset and drift
 
 		_stepPairs.clear();
 		auto mark = std::chrono::steady_clock::now();
@@ -754,19 +764,102 @@ namespace FO4SMP
 		_times.read += MsSince(mark);
 		UpdateActiveState();
 		const auto offset = ApplyTranslationOffset();
-		stepSimulation(remainingTimeStep, 0, tick);
+		_accumulatedInterval = 0.0f;
+		++_times.frames;
+
+		if (_background) {
+			if (!_worker) {
+				_worker = new std::thread([this] { WorkerLoop(); });
+			}
+			{
+				std::scoped_lock lock(_jobMutex);
+				_jobRemaining = remainingTimeStep;
+				_jobTick = tick;
+				_jobOffset = offset;
+				_jobPending = true;
+			}
+			_jobCv.notify_all();
+			const double ms = MsSince(start);
+			_times.total += ms;
+			return ms;
+		}
+
+		RunStep(remainingTimeStep, tick);
 		if (logger::Verbose()) {
 			DumpCollisionPlacement(offset);
 		}
 		RestoreTranslationOffset(offset);
-		_accumulatedInterval = 0.0f;
 		mark = std::chrono::steady_clock::now();
 		writeTransform();
 		_times.write += MsSince(mark);
 
 		const double ms = MsSince(start);
 		_times.total += ms;
-		++_times.frames;
+		return ms;
+	}
+
+	void PhysicsWorld::RunStep(float a_remaining, float a_tick)
+	{
+		const auto mark = std::chrono::steady_clock::now();
+		stepSimulation(a_remaining, 0, a_tick);
+		_times.background += MsSince(mark);
+	}
+
+	void PhysicsWorld::WorkerLoop()
+	{
+		_MM_SET_FLUSH_ZERO_MODE(_MM_FLUSH_ZERO_ON);  // per thread: the main thread's setting doesn't carry over
+		for (;;) {
+			float remaining, tick;
+			{
+				std::unique_lock lock(_jobMutex);
+				_jobCv.wait(lock, [this] { return _jobPending && !_haveResult; });
+				remaining = _jobRemaining;
+				tick = _jobTick;
+			}
+			try {
+				RunStep(remaining, tick);
+			} catch (const std::exception& e) {
+				logger::critical("Background step: exception {}", e.what());
+			} catch (...) {
+				logger::critical("Background step: unknown exception");
+			}
+			{
+				std::scoped_lock lock(_jobMutex);
+				_haveResult = true;
+				_jobPending = false;
+			}
+			_jobCv.notify_all();
+		}
+	}
+
+	void PhysicsWorld::WaitIdle()
+	{
+		std::unique_lock lock(_jobMutex);
+		_jobCv.wait(lock, [this] { return !_jobPending; });
+	}
+
+	double PhysicsWorld::FinishStep()
+	{
+		const auto start = std::chrono::steady_clock::now();
+		WaitIdle();
+		btVector3 offset;
+		{
+			std::scoped_lock lock(_jobMutex);
+			if (!_haveResult) {
+				return 0.0;
+			}
+			_haveResult = false;
+			offset = _jobOffset;
+		}
+		if (logger::Verbose()) {
+			DumpCollisionPlacement(offset);
+		}
+		RestoreTranslationOffset(offset);
+		const auto mark = std::chrono::steady_clock::now();
+		writeTransform();
+		_times.write += MsSince(mark);
+		const double ms = MsSince(start);
+		_times.total += ms;
 		return ms;
 	}
 
@@ -819,12 +912,14 @@ namespace FO4SMP
 
 	void PhysicsWorld::AddSystem(hdt::Fo4System* a_system)
 	{
+		DropPendingResult();
 		a_system->m_initialized = false;
 		addSkinnedMeshSystem(a_system);
 	}
 
 	void PhysicsWorld::RemoveSystem(hdt::Fo4System* a_system)
 	{
+		DropPendingResult();
 		removeSkinnedMeshSystem(a_system);
 	}
 

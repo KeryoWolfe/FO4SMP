@@ -101,11 +101,14 @@ namespace FO4SMP::FrameHook
 
 			// The frame's work and the step under PlayerPhysics' lock, against DynamicHDT script calls.
 			std::scoped_lock guard{ PlayerPhysics::Lock() };
+			// The step launched last frame (on the worker thread) is waited for and written first, before PlayerPhysics
+			// adds or removes systems; then this frame's step is launched.
+			double ms = PhysicsWorld::Get()->FinishStep();
 			PlayerPhysics::Update(g_defaults);
 
 			// Diagnostic switch: with F4SE\Plugins\4SMP\freeze.txt present, the physics is built but not
 			// stepped, so the body shows the rest pose 4SMP built it from.
-			const double ms = g_frozen ? 0.0 : PhysicsWorld::Get()->Step(frameSeconds);
+			ms += g_frozen ? 0.0 : PhysicsWorld::Get()->Step(frameSeconds);
 			++g_frames;
 			g_stepMsTotal += ms;
 			g_stepMsMax = std::max(g_stepMsMax, ms);
