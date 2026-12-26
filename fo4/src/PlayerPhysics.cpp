@@ -75,6 +75,10 @@ namespace FO4SMP::PlayerPhysics
 			std::chrono::steady_clock::time_point headCheckAt{};
 			bool usingNifPlacement = false;
 			std::vector<RE::NiNode*> restOrder;  // placed added bones, parents first
+			// NIF nodes no skin uses that the skeleton lacks (helper nodes, see PlaceAddedBonesFromNif): ours, held here,
+			// by name for the system creator (Fo4SystemCreator::m_extraNodes).
+			std::vector<RE::NiPointer<RE::NiNode>> helpers;
+			std::unordered_map<std::string, RE::NiNode*> helperByName;
 			RE::NiPointer<RE::NiNode> rootBone;  // held, like the follow entries
 			std::chrono::steady_clock::time_point nextCheck{};
 			bool reportedEmpty = false;
@@ -176,6 +180,8 @@ namespace FO4SMP::PlayerPhysics
 			S().follow.clear();
 			S().followBeforeSuspend.clear();
 			S().rootBone.reset();
+			S().helperByName.clear();
+			S().helpers.clear();
 		}
 
 		void ClearPlacement()
@@ -186,6 +192,12 @@ namespace FO4SMP::PlayerPhysics
 			S().followBeforeSuspend.clear();
 			S().rootBone.reset();
 			S().placed = false;
+			// Helper nodes only go once no system is built on them: a helper under another helper keeps a raw parent
+			// pointer, and a built system's bones would read through it. Drop frees them after removing the systems.
+			if (S().built.empty()) {
+				S().helperByName.clear();
+				S().helpers.clear();
+			}
 		}
 
 		void PropagateWorld(RE::NiNode* a_parent, int a_depth = 0)
@@ -1117,6 +1129,7 @@ namespace FO4SMP::PlayerPhysics
 		{
 			std::unordered_map<std::string, std::vector<std::string>> boneNames;  // shape -> skin bone names
 			std::unordered_map<std::string, hdt::fo4::NifNode> nodes;            // node -> parent, local transform
+			std::unordered_set<std::string> skinBones;                          // every shape's skin bone names
 		};
 		std::unordered_map<std::string, NifInfo> g_nifCache;
 
@@ -1141,6 +1154,9 @@ namespace FO4SMP::PlayerPhysics
 						if (auto nodeError = hdt::fo4::ReadNifNodes(data, info.nodes); !nodeError.empty()) {
 							error = "node tree: " + nodeError;
 						}
+					}
+					for (const auto& [shape, bones] : info.boneNames) {
+						info.skinBones.insert(bones.begin(), bones.end());
 					}
 					logger::info("{}: NIF {}: {}", Label(), path, error.empty() ? std::format("{} skinned shape(s), {} node(s)", info.boneNames.size(), info.nodes.size()) : error);
 					it = g_nifCache.emplace(path, std::move(info)).first;
@@ -1182,12 +1198,69 @@ namespace FO4SMP::PlayerPhysics
 				}
 			}
 			std::erase_if(added, [&](RE::NiNode* n) { return !a_nif.nodes.contains(n->name.c_str()); });
-			std::ranges::sort(added, [&](RE::NiNode* a, RE::NiNode* b) { return a_nif.nodes.at(a->name.c_str()).depth < a_nif.nodes.at(b->name.c_str()).depth; });
+
+			// Helper nodes. The game makes only the bones a skin uses, so a NIF's other nodes that the skeleton lacks
+			// don't exist: GT Softbody's kinematic anchors (Soft_L100..Soft_R800 under NPC L/R PreBreast, NPC L/R
+			// PreButt, NPC L/R Pussy01, Clitoral, VaginaB) are weightless parents of its skinned bones. Their
+			// children then can't be placed (they stay on Root, at the feet) and the XML's constraints to them fail,
+			// so the chains hang free and fall to the floor. Skyrim's FSMP merges such nodes into the skeleton; here
+			// each becomes a node of ours (game allocator, like the face nodes) under its NIF parent, not attached to
+			// the scene graph, kept on its NIF parent every frame and found by name when the XML is read.
+			auto lookup = [&](const std::string& a_name) -> RE::NiNode* {
+				if (const auto it = S().helperByName.find(a_name); it != S().helperByName.end()) {
+					return it->second;
+				}
+				return hdt::fo4::findNode(a_skeleton, RE::BSFixedString(a_name.c_str()));
+			};
+			std::vector<std::string> helperNames;
+			for (const auto& [name, node] : a_nif.nodes) {
+				if (!a_nif.skinBones.contains(name) && !node.parent.empty() && !S().helperByName.contains(name) &&
+					!hdt::fo4::findNode(a_skeleton, RE::BSFixedString(name.c_str()))) {
+					helperNames.push_back(name);
+				}
+			}
+			// Both kinds in NIF depth order, so each one's NIF parent is in place before it.
+			struct Item
+			{
+				RE::NiNode* added;   // a bone the game added under Root, or
+				std::string helper;  // a helper node to make
+				int depth;
+			};
+			std::vector<Item> items;
+			for (auto* node : added) {
+				items.push_back({ node, {}, a_nif.nodes.at(node->name.c_str()).depth });
+			}
+			for (const auto& name : helperNames) {
+				items.push_back({ nullptr, name, a_nif.nodes.at(name).depth });
+			}
+			std::ranges::stable_sort(items, [](const Item& a, const Item& b) { return a.depth < b.depth; });
 
 			int placed = 0;
-			for (auto* node : added) {
+			int helpers = 0;
+			for (const auto& item : items) {
+				if (!item.added) {
+					const auto& nif = a_nif.nodes.at(item.helper);
+					auto* parent = lookup(nif.parent);
+					if (!parent) {
+						continue;  // not under anything of the skeleton (the NIF's root, a stray tree)
+					}
+					auto* node = hdt::fo4::CreateNode(item.helper.c_str(), nif.local);
+					if (!node) {
+						continue;
+					}
+					node->parent = parent;
+					node->world = hdt::fo4::Compose(parent->world, nif.local);
+					S().helpers.push_back(RE::NiPointer<RE::NiNode>(node));
+					S().helperByName[item.helper] = node;
+					S().rest[node] = { parent, nif.local };
+					S().restOrder.push_back(node);
+					++helpers;
+					if (Verbose()) logger::info("{}: helper node '{}' made under '{}' as in the NIF", Label(), item.helper, nif.parent);
+					continue;
+				}
+				auto* node = item.added;
 				const auto& nif = a_nif.nodes.at(node->name.c_str());
-				auto* parent = nif.parent.empty() ? nullptr : hdt::fo4::findNode(a_skeleton, RE::BSFixedString(nif.parent.c_str()));
+				auto* parent = nif.parent.empty() ? nullptr : lookup(nif.parent);
 				if (!parent || !node->parent || parent == node) {
 					if (Verbose()) logger::info("{}: added bone '{}': NIF parent '{}' isn't in the skeleton; left as it is", Label(), node->name.c_str(), nif.parent);
 					continue;
@@ -1212,6 +1285,9 @@ namespace FO4SMP::PlayerPhysics
 				S().restOrder.push_back(node);
 				++placed;
 				if (Verbose()) logger::info("{}: added bone '{}' placed under '{}' as in the NIF (moved {:.1f} units)", Label(), node->name.c_str(), nif.parent, std::sqrt(dx * dx + dy * dy + dz * dz));
+			}
+			if (helpers > 0) {
+				logger::info("{}: {} helper node(s) made from the NIF (nodes no skin uses that the skeleton lacks)", Label(), helpers);
 			}
 			logger::debug("{}: {} added bone(s) placed from the NIF", Label(), placed);
 		}
@@ -1404,6 +1480,7 @@ namespace FO4SMP::PlayerPhysics
 				hdt::DefaultBBP::PhysicsFile_t file{ physicsPath, {} };
 				hdt::Fo4SystemCreator creator;
 				creator.m_nifBoneNames = nif ? &nif->boneNames : nullptr;
+				creator.m_extraNodes = &S().helperByName;  // helper nodes (PlaceAddedBonesFromNif)
 				const auto start = std::chrono::steady_clock::now();
 				auto system = creator.createOrUpdateSystem(skeleton, c.model, &file, {}, nullptr);
 				const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
