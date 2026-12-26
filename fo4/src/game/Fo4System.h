@@ -76,7 +76,12 @@ namespace hdt
 		// bones), looked up by name after the skeleton. Optional; must outlive the build.
 		const std::unordered_map<std::string, RE::NiNode*>* m_extraNodes = nullptr;
 
+		// Fallout 4 (26 December 2026): pin loose chains (solver.anchorLooseChains, see anchorLooseChains()).
+		static inline bool s_anchorLooseChains = true;
+
 	protected:
+		void anchorLooseChains(const char* a_file);
+
 		// O(1) bone lookup index. These are just to speed up the hashmap more since BSStrings are pooled
 		struct PooledStringHash
 		{

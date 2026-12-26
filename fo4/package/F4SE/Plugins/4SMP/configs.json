@@ -26,7 +26,8 @@
     "singleThreaded": false,
     "brokenBoneNet": true,
     "simdSolver": false,
-    "backgroundStep": true
+    "backgroundStep": true,
+    "anchorLooseChains": true
   },
   "wind": {
     "enabled": false,

@@ -703,6 +703,7 @@ namespace FO4SMP
 		_timeTick = 1.0f / static_cast<float>(std::max(1, a_config.minFps));
 		_maxSubSteps = std::max(1, a_config.maxSubSteps);
 		_brokenBoneNet = a_config.brokenBoneNet;
+		hdt::Fo4SystemCreator::s_anchorLooseChains = a_config.anchorLooseChains;
 		// Test switch (21 December 2026): islands are solved in parallel on Bullet's TBB scheduler; this solves them one
 		// at a time, to tell a threading fault from a numerical one.
 		btSetTaskScheduler(a_config.singleThreaded ? btGetSequentialTaskScheduler() : btGetTBBTaskScheduler());

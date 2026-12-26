@@ -126,6 +126,7 @@ namespace hdt
 		c.brokenBoneNet = read(solver, "brokenBoneNet", c.brokenBoneNet);
 		c.simdSolver = read(solver, "simdSolver", c.simdSolver);
 		c.backgroundStep = read(solver, "backgroundStep", c.backgroundStep);
+		c.anchorLooseChains = read(solver, "anchorLooseChains", c.anchorLooseChains);
 
 		// --- wind ---
 		c.windEnabled = read(wind, "enabled", c.windEnabled);
@@ -223,6 +224,8 @@ namespace hdt
 		w.Bool(c.simdSolver);
 		w.Key("backgroundStep");
 		w.Bool(c.backgroundStep);
+		w.Key("anchorLooseChains");
+		w.Bool(c.anchorLooseChains);
 		w.EndObject();
 
 		w.Key("wind");

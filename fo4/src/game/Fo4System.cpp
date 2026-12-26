@@ -2,6 +2,7 @@
 // Fallout 4's scene graph and skinning; see fo4/README.md. Changes are marked "Fallout 4:".
 
 #include "Fo4System.h"
+#include <numeric>
 
 #include "Validation.h"
 #include "hdtSkinnedMesh/hdtConstraintGroup.h"
@@ -525,6 +526,10 @@ namespace hdt
 		} catch (const std::string& err) {
 			logger::error("xml parse error - {}", err.c_str());
 			return nullptr;
+		}
+
+		if (s_anchorLooseChains) {
+			anchorLooseChains(path.c_str());  // before the builds: bodies read their bones' kinematic flags
 		}
 
 		if (m_deferredBuilds.size() > 2) {
@@ -1407,6 +1412,70 @@ namespace hdt
 				}
 			} else if (m_reader->GetInspected() == XMLReader::Inspected::EndTag)
 				break;
+		}
+	}
+
+	// Fallout 4 (26 December 2026): a simulated bone falls under gravity for ever when no chain of joints leads from
+	// it to an animated (kinematic) bone; the whole chain then drops to the floor. That happens when an XML's joints
+	// to its anchors fail (a node the game never makes, a typo, a body set up unlike the bodies 4SMP was tested
+	// with). Each such chain is pinned at its top bone (nearest the skeleton's root), which then follows its node
+	// like any kinematic bone, so the rest still swings from it instead of falling away.
+	void Fo4SystemCreator::anchorLooseChains(const char* a_file)
+	{
+		auto& bones = m_mesh->m_bones;
+		std::unordered_map<SkinnedMeshBone*, std::size_t> index;
+		for (std::size_t i = 0; i < bones.size(); ++i) {
+			index[bones[i].get()] = i;
+		}
+		std::vector<std::size_t> up(bones.size());
+		std::iota(up.begin(), up.end(), std::size_t{ 0 });
+		std::function<std::size_t(std::size_t)> find = [&](std::size_t a) { return up[a] == a ? a : up[a] = find(up[a]); };
+		auto join = [&](const BoneScaleConstraint* a_c) {
+			if (!a_c) {
+				return;
+			}
+			const auto a = index.find(a_c->m_boneA), b = index.find(a_c->m_boneB);
+			if (a != index.end() && b != index.end()) {
+				up[find(a->second)] = find(b->second);
+			}
+		};
+		for (auto& c : m_mesh->m_constraints) {
+			join(c.get());
+		}
+		for (auto& g : m_mesh->m_constraintGroups) {
+			for (auto& c : g->m_constraints) {
+				join(c.get());
+			}
+		}
+		std::unordered_map<std::size_t, bool> anchored;  // chain -> has a kinematic bone
+		for (std::size_t i = 0; i < bones.size(); ++i) {
+			anchored[find(i)] |= bones[i]->m_rig.isStaticOrKinematicObject();
+		}
+		std::unordered_map<std::size_t, std::vector<std::size_t>> loose;
+		for (std::size_t i = 0; i < bones.size(); ++i) {
+			if (!anchored[find(i)]) {
+				loose[find(i)].push_back(i);
+			}
+		}
+		for (auto& [chain, members] : loose) {
+			auto depthOf = [&](std::size_t i) { return static_cast<Fo4Bone*>(bones[i].get())->m_depth; };
+			const std::size_t top = *std::ranges::min_element(members, [&](std::size_t a, std::size_t b) { return depthOf(a) < depthOf(b); });
+			auto& rig = bones[top]->m_rig;
+			rig.setMassProps(0.0f, btVector3(0, 0, 0));
+			rig.setCollisionFlags(btCollisionObject::CF_KINEMATIC_OBJECT);
+			rig.updateInertiaTensor();
+			rig.setLinearVelocity(btVector3(0, 0, 0));
+			rig.setAngularVelocity(btVector3(0, 0, 0));
+			std::string names;
+			for (std::size_t k = 0; k < members.size() && k < 6; ++k) {
+				names += std::format("{}{}", k ? ", " : "", bones[members[k]]->m_name.c_str());
+			}
+			if (members.size() > 6) {
+				names += std::format(" and {} more", members.size() - 6);
+			}
+			logger::warn("{}: simulated bone(s) {} have no joint to anything animated (a missing node or a failed constraint above); "
+						 "'{}' pinned to its animation so the chain can't fall away (solver.anchorLooseChains)",
+				a_file, names, bones[top]->m_name.c_str());
 		}
 	}
 

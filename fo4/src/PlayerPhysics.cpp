@@ -725,7 +725,7 @@ namespace FO4SMP::PlayerPhysics
 		//   world(X) = world(R) * skinToBone(R) * skinToBone(X)^-1
 		// and set its local transform from that. A bone is "added" when it hangs off the Root bone (directly
 		// or through other added bones) outside COM_Offset / COM; only real bones serve as anchors.
-		void FixAddedBones(RE::NiNode* a_skeleton, RE::NiAVObject* a_model)
+		void FixAddedBones(RE::NiNode* a_skeleton, RE::NiAVObject* a_model, const std::unordered_set<RE::NiNode*>* a_only = nullptr)
 		{
 			struct Shape
 			{
@@ -776,6 +776,9 @@ namespace FO4SMP::PlayerPhysics
 				}
 			}
 			std::ranges::sort(added, [&](RE::NiNode* a, RE::NiNode* b) { return depth[a] < depth[b]; });
+			if (a_only) {
+				std::erase_if(added, [&](RE::NiNode* n) { return !a_only->contains(n); });  // only these (the NIF couldn't place them)
+			}
 
 			int fixed = 0;
 			for (auto* node : added) {
@@ -875,12 +878,15 @@ namespace FO4SMP::PlayerPhysics
 				const auto world = hdt::fo4::Compose(hdt::fo4::Compose(best->node->world, best->skinToBone), hdt::fo4::Inverse(*bindX));
 				const float dx = world.translate.x - node->world.translate.x, dy = world.translate.y - node->world.translate.y, dz = world.translate.z - node->world.translate.z;
 				const float moved = std::sqrt(dx * dx + dy * dy + dz * dz);
-				if (moved < 0.5f) {
+				if (moved < 0.5f && !a_only) {
 					continue;
 				}
 				node->local = hdt::fo4::LocalFromWorld(node->parent->world, world);
 				node->world = world;
 				S().rest[node] = { best->node, hdt::fo4::LocalFromWorld(best->node->world, world) };
+				if (a_only) {
+					S().restOrder.push_back(node);  // NIF placement's follow list (PlaceAddedBones sorts it)
+				}
 				// Children follow (an added bone's children are added bones too: Anus_00_SMP > Anus_01_Offset >
 				// Anus_01); the ones in a skin are placed themselves after this, parents first.
 				std::function<void(RE::NiNode*)> follow = [&](RE::NiNode* a_parent) {
@@ -904,6 +910,9 @@ namespace FO4SMP::PlayerPhysics
 			// local transform, put it where its _SMP bone now is: FSMP's XMLs pair each simulated bone with a
 			// kinematic one at the same rest place.
 			for (auto* smp : added) {
+				if (a_only) {
+					break;  // the NIF placed the partners (the fallback for a few bones it couldn't)
+				}
 				std::string_view name{ smp->name.c_str() };
 				if (!name.ends_with("_SMP"sv)) {
 					continue;
@@ -1174,11 +1183,13 @@ namespace FO4SMP::PlayerPhysics
 		// bone is a child of its kinematic partner with the identity (Penis_01_SMP under Penis_01,
 		// Breast_skin_SMP.L under LBreast_skin), so its rest place is its partner's place. Replaces the bind-data
 		// placement (FixAddedBones), which anchored on whichever real bone shared the most skin weight.
-		void PlaceAddedBonesFromNif(RE::NiNode* a_skeleton, const NifInfo& a_nif)
+		// Returns the added bones it couldn't place (their NIF parent is nowhere), for the bind-data fallback.
+		std::unordered_set<RE::NiNode*> PlaceAddedBonesFromNif(RE::NiNode* a_skeleton, const NifInfo& a_nif)
 		{
+			std::unordered_set<RE::NiNode*> unplaced;
 			auto* rootBone = hdt::fo4::findNode(a_skeleton, RE::BSFixedString("Root"));
 			if (!rootBone) {
-				return;
+				return unplaced;
 			}
 			std::vector<RE::NiNode*> added;
 			std::function<void(RE::NiNode*, int)> collect = [&](RE::NiNode* a_node, int a_depth) {
@@ -1262,7 +1273,8 @@ namespace FO4SMP::PlayerPhysics
 				const auto& nif = a_nif.nodes.at(node->name.c_str());
 				auto* parent = nif.parent.empty() ? nullptr : lookup(nif.parent);
 				if (!parent || !node->parent || parent == node) {
-					if (Verbose()) logger::info("{}: added bone '{}': NIF parent '{}' isn't in the skeleton; left as it is", Label(), node->name.c_str(), nif.parent);
+					if (Verbose()) logger::info("{}: added bone '{}': NIF parent '{}' isn't in the skeleton; trying the bind data", Label(), node->name.c_str(), nif.parent);
+					unplaced.insert(node);
 					continue;
 				}
 				const auto world = hdt::fo4::Compose(parent->world, nif.local);
@@ -1290,6 +1302,28 @@ namespace FO4SMP::PlayerPhysics
 				logger::info("{}: {} helper node(s) made from the NIF (nodes no skin uses that the skeleton lacks)", Label(), helpers);
 			}
 			logger::debug("{}: {} added bone(s) placed from the NIF", Label(), placed);
+			return unplaced;
+		}
+
+		// Fallout 4 (26 December 2026): NIF placement first; any bone it can't place (an unusual body whose NIF parent
+		// chain the skeleton and the helper nodes don't cover) goes to its bind place from the skin data instead of
+		// staying on Root at the feet.
+		void PlaceAddedBones(RE::NiNode* a_skeleton, const NifInfo& a_nif, RE::NiAVObject* a_model)
+		{
+			const auto unplaced = PlaceAddedBonesFromNif(a_skeleton, a_nif);
+			if (!unplaced.empty() && a_model) {
+				logger::info("{}: {} added bone(s) the NIF couldn't place (parent not in the skeleton); placed from the bind data", Label(), unplaced.size());
+				FixAddedBones(a_skeleton, a_model, &unplaced);
+				// Parents first, so each one follows after the node it hangs from has moved.
+				auto depthOf = [](RE::NiNode* a_node) {
+					int d = 0;
+					for (auto* n = a_node; n && d < 256; n = n->parent) {
+						++d;
+					}
+					return d;
+				};
+				std::ranges::stable_sort(S().restOrder, [&](RE::NiNode* a, RE::NiNode* b) { return depthOf(a) < depthOf(b); });
+			}
 		}
 
 		struct Candidate
@@ -1467,7 +1501,7 @@ namespace FO4SMP::PlayerPhysics
 				const NifInfo* nif = FindNif(c.file, nifShapes, c.nif);
 				S().usingNifPlacement = nif && !nif->nodes.empty();
 				if (S().usingNifPlacement) {
-					PlaceAddedBonesFromNif(skeleton, *nif);
+					PlaceAddedBones(skeleton, *nif, c.model);
 				} else {
 					logger::warn("{}: no NIF found for {} with all {} skinned shape(s); placing added bones from the bind data and leaving null skin bones unset", Label(), c.file, nifShapes.size());
 					FixAddedBones(skeleton, c.model);
@@ -1659,7 +1693,7 @@ namespace FO4SMP::PlayerPhysics
 				if (!nif || nif->nodes.empty()) {
 					continue;
 				}
-				PlaceAddedBonesFromNif(skeleton, *nif);
+				PlaceAddedBones(skeleton, *nif, c.model);
 			}
 			if (S().restOrder.empty()) {
 				return false;
