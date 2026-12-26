@@ -375,6 +375,8 @@ namespace FO4SMP::PlayerPhysics
 			}
 			face.parts.clear();
 			int newParts = 0, pointed = 0, rebound = 0;
+			std::unordered_set<RE::NiNode*> created;     // face nodes made in this call
+			std::unordered_set<RE::NiNode*> bindPlaced;  // of those, placed from a skin's bind data
 			std::vector<std::string> problems;
 			// Only shapes under the face node (BSFaceGenNiNode) are head parts; the rest (the body's) aren't read, so
 			// this stays cheap enough to run every couple of seconds and, in the face editor, ten times a second.
@@ -441,6 +443,7 @@ namespace FO4SMP::PlayerPhysics
 									if (!node) {
 										return nullptr;
 									}
+									created.insert(node);
 									node->parent = parent;
 									node->world = hdt::fo4::Compose(parent->world, node->local);
 									face.nifLocal[node] = node->local;
@@ -452,6 +455,55 @@ namespace FO4SMP::PlayerPhysics
 								// Every node of the NIF the skeleton lacks (the XML may name bones no vertex uses).
 								for (const auto& [name, nif] : nifNodes) {
 									ensure(name, 0);
+								}
+								// 26 December 2026: the head part NIF is the generic head; this actor's face mesh (its FaceGen head,
+								// or a mod's own head shape) can put its lips and cheeks elsewhere, and the skin expects each bone
+								// where its own bind data says. Placed from the generic NIF, a deeper face's lips sank into the head
+								// (Buttons, Darlene: teeth and gums showing). A new skinned node goes where the bind data puts it
+								// relative to a real skeleton bone of the same skin:
+								//   world(X) = world(R) * skinToBone(R) * skinToBone(X)^-1   (as FixAddedBones)
+								const hdt::fo4::SkinBone* real = nullptr;
+								for (const auto& b : skinned.bones) {
+									if (b.node && IsAttachedUnder(b.node, a_root)) {
+										if (!real || std::string_view{ b.node->name.c_str() } == "Head"sv) {
+											real = &b;
+										}
+									}
+								}
+								std::unordered_map<RE::NiNode*, RE::NiTransform> bindWorld;
+								if (real) {
+									const auto realSkin = hdt::fo4::Compose(real->node->world, real->skinToBone);
+									for (const auto i : orphans) {
+										const auto it = face.byName.find(skinned.bones[i].node->name.c_str());
+										if (it != face.byName.end() && created.contains(it->second) && !bindPlaced.contains(it->second)) {
+											bindWorld[it->second] = hdt::fo4::Compose(realSkin, hdt::fo4::Inverse(skinned.bones[i].skinToBone));
+										}
+									}
+								}
+								float moved = 0.0f;
+								for (const auto& n : face.nodes) {  // parents first
+									auto* node = n.get();
+									if (!created.contains(node) || !node->parent) {
+										continue;
+									}
+									if (const auto it = bindWorld.find(node); it != bindWorld.end()) {
+										const auto local = hdt::fo4::LocalFromWorld(node->parent->world, it->second);
+										const auto& was = face.nifLocal[node].translate;
+										const float dx = local.translate.x - was.x, dy = local.translate.y - was.y, dz = local.translate.z - was.z;
+										const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
+										if (!std::isfinite(d) || d > 30.0f) {
+											continue;  // bind data that far off isn't a face shape difference; keep the NIF's place
+										}
+										moved = std::max(moved, d);
+										node->local = local;
+										face.nifLocal[node] = local;
+										bindPlaced.insert(node);
+									}
+									node->world = hdt::fo4::Compose(node->parent->world, node->local);
+								}
+								if (!bindWorld.empty()) {
+									logger::info("{}: face part '{}': {} bone(s) placed from its skin's bind data (up to {:.2f} units from the head model's places)",
+										Label(), tri->name.c_str(), bindWorld.size(), moved);
 								}
 								for (const auto i : orphans) {
 									auto* bone = skinned.bones[i].node;
