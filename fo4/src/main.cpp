@@ -89,6 +89,7 @@ namespace
 			g_worldOK = true;
 			FO4SMP::PlayerPhysics::SetMaxActive(config.maximumActiveSkeletons);
 			FO4SMP::PlayerPhysics::SetSkipDeadActors(config.skipDeadActors);
+			FO4SMP::PlayerPhysics::SetCollisionDistance(config.collisionDistance);
 			FO4SMP::FrameHook::EnableStepping(defaults);
 		} catch (const std::exception& e) {
 			logger::critical("Physics world could not start: {}", e.what());

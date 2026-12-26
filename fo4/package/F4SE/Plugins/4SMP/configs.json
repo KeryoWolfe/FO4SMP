@@ -27,7 +27,11 @@
     "brokenBoneNet": true,
     "simdSolver": false,
     "backgroundStep": true,
-    "anchorLooseChains": true
+    "anchorLooseChains": true,
+    "collisionDistance": 1000.0,
+    "lowFpsMaxSubSteps": 2,
+    "lowFpsThreshold": 30,
+    "physicsThreads": 0
   },
   "wind": {
     "enabled": false,

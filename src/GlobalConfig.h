@@ -51,6 +51,11 @@ namespace hdt
 		bool simdSolver = false;      // Fallout 4 port: Bullet's SSE4.1/FMA3 row solver (21 December 2026: off, see PhysicsWorld::Apply)
 		bool backgroundStep = true;   // Fallout 4 port: the physics step runs on a worker thread, overlapping the next frame
 		bool anchorLooseChains = true;  // Fallout 4 port: a simulated chain with no joint to anything animated is pinned at its top bone
+		// Fallout 4 port (26 December 2026), crowds:
+		float collisionDistance = 1000.0f;  // NPCs farther than this from the camera keep their physics but skip collisions (0: all collide)
+		int lowFpsMaxSubSteps = 2;          // below lowFpsThreshold, at most this many substeps a frame (0: no cap)
+		int lowFpsThreshold = 30;           // fps
+		int physicsThreads = 0;             // threads the physics step may use (0: half the CPU's threads)
 
 		// --- <wind> ---
 		bool windEnabled = true;  // JSON/XML tag wind."enabled"

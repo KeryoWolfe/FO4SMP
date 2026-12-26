@@ -1742,6 +1742,10 @@ namespace FO4SMP::PlayerPhysics
 			RE::NiPoint3 forward;
 		};
 		Camera g_camera;
+		// The camera's position alone, known before its forward axis is learned (collision distance, solver.collisionDistance).
+		RE::NiPoint3 g_cameraPosition;
+		bool g_cameraPositionValid = false;
+		float g_collisionDistance = 1000.0f;  // 0: every NPC collides
 		int g_cameraAxis = -1;  // 0-5: rotation row 0-2 or column 0-2; 6-11: the same, negated
 		std::array<int, 12> g_cameraVotes{};
 
@@ -1758,6 +1762,7 @@ namespace FO4SMP::PlayerPhysics
 		void UpdateCamera(RE::NiAVObject* a_playerRoot)
 		{
 			g_camera.valid = false;
+			g_cameraPositionValid = false;
 			static REL::Relocation<std::uintptr_t*> singleton{ Offsets::PlayerCamera_Singleton };
 			const auto camera = *singleton;
 			if (!camera) {
@@ -1768,6 +1773,8 @@ namespace FO4SMP::PlayerPhysics
 				return;
 			}
 			const auto& p = node->world.translate;
+			g_cameraPosition = p;
+			g_cameraPositionValid = true;
 			if (g_cameraAxis < 0 && a_playerRoot) {
 				const auto& q = a_playerRoot->world.translate;
 				RE::NiPoint3 d{ q.x - p.x, q.y - p.y, q.z + 90.0f - p.z };
@@ -2178,6 +2185,19 @@ namespace FO4SMP::PlayerPhysics
 						WatchVisibility(a_root, a_now);
 					}
 				} else {
+					// 26 December 2026 (crowds): far from the camera, the NPC's systems skip collisions; the bones still
+					// swing. 100 units of slack stop an NPC at the edge from switching every frame.
+					if (g_cameraPositionValid) {
+						const auto& q = a_root->world.translate;
+						const float dx = q.x - g_cameraPosition.x, dy = q.y - g_cameraPosition.y, dz = q.z - g_cameraPosition.z;
+						const float distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+						for (const auto& b : S().built) {
+							auto* system = b.system.get();
+							const bool off = g_collisionDistance > 0.0f &&
+							                 distance > g_collisionDistance + (system->m_collisionOff ? -100.0f : 0.0f);
+							system->m_collisionOff = off;
+						}
+					}
 					// Culling: out of view for a second, the NPC's systems leave the world (kept built); back in view,
 					// they return and start again from the current pose (FSMP's re-initialisation on AddSystem).
 					static int s_logged = 0;
@@ -2394,6 +2414,16 @@ namespace FO4SMP::PlayerPhysics
 	{
 		std::scoped_lock lock(Lock());
 		g_skipDeadActors = a_skip;
+	}
+
+	void SetCollisionDistance(float a_distance)
+	{
+		g_collisionDistance = std::max(0.0f, a_distance);  // at startup, before the frame hook steps (as SetMaxActive)
+		if (g_collisionDistance > 0.0f) {
+			logger::info("Actor physics: NPCs more than {:.0f} units from the camera skip collisions", g_collisionDistance);
+		} else {
+			logger::info("Actor physics: every simulated NPC collides, however far");
+		}
 	}
 
 	void SetMaxActive(int a_maxActive)

@@ -21,6 +21,8 @@ namespace hdt
 		auto body = (Fo4Body*)rhs;
 		if (m_disabled || body->m_disabled)
 			return false;
+		if (m_mesh->m_collisionOff || body->m_mesh->m_collisionOff)
+			return false;  // far from the camera (solver.collisionDistance)
 
 		switch (m_shared) {
 		case SharedType::SHARED_PUBLIC:
@@ -46,7 +48,7 @@ namespace hdt
 
 	void Fo4Body::internalUpdate()
 	{
-		if (m_disabled)
+		if (m_disabled || m_mesh->m_collisionOff)
 			return;
 		SkinnedMeshBody::internalUpdate();
 	}

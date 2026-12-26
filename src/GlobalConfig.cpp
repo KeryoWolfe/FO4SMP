@@ -127,6 +127,10 @@ namespace hdt
 		c.simdSolver = read(solver, "simdSolver", c.simdSolver);
 		c.backgroundStep = read(solver, "backgroundStep", c.backgroundStep);
 		c.anchorLooseChains = read(solver, "anchorLooseChains", c.anchorLooseChains);
+		c.collisionDistance = clampv(read(solver, "collisionDistance", c.collisionDistance), 0.0f, 100000.0f);
+		c.lowFpsMaxSubSteps = clampv(read(solver, "lowFpsMaxSubSteps", c.lowFpsMaxSubSteps), 0, 60);
+		c.lowFpsThreshold = clampv(read(solver, "lowFpsThreshold", c.lowFpsThreshold), 1, 300);
+		c.physicsThreads = clampv(read(solver, "physicsThreads", c.physicsThreads), 0, 256);
 
 		// --- wind ---
 		c.windEnabled = read(wind, "enabled", c.windEnabled);
@@ -226,6 +230,14 @@ namespace hdt
 		w.Bool(c.backgroundStep);
 		w.Key("anchorLooseChains");
 		w.Bool(c.anchorLooseChains);
+		w.Key("collisionDistance");
+		w.Double(c.collisionDistance);
+		w.Key("lowFpsMaxSubSteps");
+		w.Int(c.lowFpsMaxSubSteps);
+		w.Key("lowFpsThreshold");
+		w.Int(c.lowFpsThreshold);
+		w.Key("physicsThreads");
+		w.Int(c.physicsThreads);
 		w.EndObject();
 
 		w.Key("wind");

@@ -75,6 +75,9 @@ namespace FO4SMP::PlayerPhysics
 	};
 	void ApplySettings(const Settings& a_settings);
 
+	// solver.collisionDistance: NPCs farther than this from the camera skip collisions (0: all collide).
+	void SetCollisionDistance(float a_distance);
+
 	// Each frame, paused or not: face and hair physics stop while LooksMenu is open (run 52).
 	void CheckFaceEditor();
 

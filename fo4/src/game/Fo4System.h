@@ -28,6 +28,10 @@ namespace hdt
 		Fo4System(RE::NiNode* skeleton);
 		~Fo4System() override = default;
 
+		// Fallout 4 (26 December 2026): far from the camera (solver.collisionDistance), the system's collision bodies
+		// skip their vertex updates and collide with nothing; its bones still swing. Set between steps only.
+		bool m_collisionOff = false;
+
 		SkinnedMeshBone* findBone(const RE::BSFixedString& name);
 		SkinnedMeshBody* findBody(const RE::BSFixedString& name);
 		int findBoneIdx(const RE::BSFixedString& name);

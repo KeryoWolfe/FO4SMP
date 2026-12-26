@@ -4,6 +4,8 @@
 
 #include <chrono>
 #include <thread>
+#include <memory>
+#include <tbb/task_arena.h>
 #include <condition_variable>
 #include <mutex>
 #include <filesystem>
@@ -150,6 +152,14 @@ namespace FO4SMP
 
 		float _timeTick = 1.0f / 60.0f;
 		int _maxSubSteps = 4;
+		// 26 December 2026 (crowds): below _lowFpsThreshold, at most _lowFpsMaxSubSteps substeps a frame (0: no cap),
+		// so a slow frame doesn't make the next step bigger and the frame slower still.
+		int _lowFpsMaxSubSteps = 2;
+		float _lowFpsThreshold = 30.0f;
+		std::uint64_t _lowFpsFrames = 0;
+		// The step runs in an arena of this many threads (0 until Apply), leaving the game the rest of the CPU.
+		int _threads = 0;
+		std::unique_ptr<tbb::task_arena> _arena;
 
 		// The worker thread and its one job.
 		bool _background = true;

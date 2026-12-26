@@ -614,6 +614,17 @@ namespace FO4SMP
 				_times.read / f, _times.collision / f, _times.solve / f, _times.integrate / f, _times.write / f,
 				(_times.total + _times.background - parts) / f, double(_times.substeps) / f,
 				_background ? "background step" : "step on the main thread", _times.total / f, _times.background / f);
+			int distant = 0;  // not "far": a Windows macro
+			for (auto& system : m_systems) {
+				distant += static_cast<hdt::Fo4System*>(system.get())->m_collisionOff ? 1 : 0;
+			}
+			if (distant > 0) {
+				out += std::format("; {} system(s) far from the camera, no collisions", distant);
+			}
+			if (_lowFpsFrames > 0) {
+				out += std::format("; low-fps substep cap on {:.0f}% of frames", 100.0 * double(_lowFpsFrames) / f);
+			}
+			_lowFpsFrames = 0;
 			_times = {};
 		}
 		if (_bonesCalmed || _jointsRestored) {
@@ -704,6 +715,14 @@ namespace FO4SMP
 		_maxSubSteps = std::max(1, a_config.maxSubSteps);
 		_brokenBoneNet = a_config.brokenBoneNet;
 		hdt::Fo4SystemCreator::s_anchorLooseChains = a_config.anchorLooseChains;
+		_lowFpsMaxSubSteps = a_config.lowFpsMaxSubSteps;
+		_lowFpsThreshold = static_cast<float>(a_config.lowFpsThreshold);
+		{
+			const int hardware = static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
+			_threads = a_config.physicsThreads > 0 ? std::min(a_config.physicsThreads, hardware) : std::max(2, hardware / 2);
+			logger::info("Physics step: up to {} of {} CPU threads; below {} fps at most {} substep(s) a frame", _threads, hardware,
+				a_config.lowFpsThreshold, _lowFpsMaxSubSteps > 0 ? std::to_string(_lowFpsMaxSubSteps) : std::string{ "(no cap)" });
+		}
 		// Test switch (21 December 2026): islands are solved in parallel on Bullet's TBB scheduler; this solves them one
 		// at a time, to tell a threading fault from a numerical one.
 		btSetTaskScheduler(a_config.singleThreaded ? btGetSequentialTaskScheduler() : btGetTBBTaskScheduler());
@@ -753,7 +772,12 @@ namespace FO4SMP
 		if (_accumulatedInterval * 2.0f <= tick) {
 			return 0.0;
 		}
-		const float remainingTimeStep = std::min(_accumulatedInterval, tick * static_cast<float>(_maxSubSteps));
+		int subSteps = _maxSubSteps;
+		if (_lowFpsMaxSubSteps > 0 && _averageInterval * _lowFpsThreshold > 1.0f && _lowFpsMaxSubSteps < subSteps) {
+			subSteps = _lowFpsMaxSubSteps;  // a slow frame: the bones move a little slower instead of the game slowing more
+			++_lowFpsFrames;
+		}
+		const float remainingTimeStep = std::min(_accumulatedInterval, tick * static_cast<float>(subSteps));
 
 		const auto start = std::chrono::steady_clock::now();
 		FinishStep();  // normally the frame hook already has (before PlayerPhysics changes the systems); a result left
@@ -802,7 +826,14 @@ namespace FO4SMP
 	void PhysicsWorld::RunStep(float a_remaining, float a_tick)
 	{
 		const auto mark = std::chrono::steady_clock::now();
-		stepSimulation(a_remaining, 0, a_tick);
+		if (_threads > 0) {
+			if (!_arena || _arena->max_concurrency() != _threads) {
+				_arena = std::make_unique<tbb::task_arena>(_threads);
+			}
+			_arena->execute([&] { stepSimulation(a_remaining, 0, a_tick); });  // Bullet's and the collision's parallel work stay in it
+		} else {
+			stepSimulation(a_remaining, 0, a_tick);
+		}
 		_times.background += MsSince(mark);
 	}
 
