@@ -29,7 +29,7 @@
     "backgroundStep": true,
     "anchorLooseChains": true,
     "collisionDistance": 1000.0,
-    "lowFpsMaxSubSteps": 2,
+    "lowFpsMaxSubSteps": 0,
     "lowFpsThreshold": 30,
     "physicsThreads": 0
   },

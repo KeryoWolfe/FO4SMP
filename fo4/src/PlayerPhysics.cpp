@@ -1710,8 +1710,10 @@ namespace FO4SMP::PlayerPhysics
 		int g_maxActive = 5;                       // smp.maximumActiveSkeletons: the player and up to this many minus one NPCs
 
 		constexpr double kSelectSeconds = 1.0;      // how often the simulated NPCs are chosen again
-		constexpr float kNpcKeepBonus = 500.0f;     // selection hysteresis, game units
-		constexpr double kNpcMinHoldSeconds = 15.0;
+		// 26 December 2026: in a big group most NPCs are about as far away, and the nearest 20 swapped 633 times in 74
+		// minutes (each swap a rebuild, a hitch, and a body that starts again from rest). Longer hold, wider margin.
+		constexpr float kNpcKeepBonus = 800.0f;     // selection hysteresis, game units (was 500)
+		constexpr double kNpcMinHoldSeconds = 45.0; // (was 15)
 		constexpr double kEarlyPlaceSeconds = 0.1;  // a new 3D: face bones and added bones placed this soon (the build waits kScanDelaySeconds)  // an NPC chosen for physics keeps it at least this long while in range
 		constexpr float kPlaceDistance = 8000.0f;   // NPCs not simulated but this near get their added bones placed
 

@@ -29,6 +29,10 @@ namespace hdt
 
 	void Fo4Bone::readTransform(float timeStep)
 	{
+		if (timeStep > RESET_PHYSICS && m_skeleton) {  // a step's read (resets also read, mid-write, and must not move the reference)
+			m_skeletonAtRead = m_skeleton->world;
+			m_haveSkeletonAtRead = true;
+		}
 		auto oldScale = m_currentTransform.getScale();
 
 		m_currentTransform = convertNi(m_node->world);
@@ -252,6 +256,22 @@ namespace hdt
 		RE::NiTransform world = m_node->world;
 		world.rotate = convertBt(transform.getBasis());
 		world.translate = convertBt(transform.getOrigin());
+
+		// 26 December 2026: carry the pose along with the skeleton's motion since the read (see m_skeletonAtRead). Only
+		// for sane transforms and a move under 250 units (a bigger one is a jump, which resets the system).
+		if (m_haveSkeletonAtRead && m_skeleton && !s_worldOnly) {
+			const auto& was = m_skeletonAtRead;
+			const auto& now = m_skeleton->world;
+			const float dx = now.translate.x - was.translate.x, dy = now.translate.y - was.translate.y, dz = now.translate.z - was.translate.z;
+			const bool sane = std::isfinite(was.scale) && was.scale >= kMinScale && was.scale <= kMaxScale &&
+			                  std::isfinite(now.scale) && now.scale >= kMinScale && now.scale <= kMaxScale &&
+			                  std::isfinite(dx) && std::isfinite(dy) && std::isfinite(dz) && dx * dx + dy * dy + dz * dz < kMaxDistanceFromParent * kMaxDistanceFromParent;
+			if (sane) {
+				const float scale = world.scale;
+				world = fo4::Compose(now, fo4::LocalFromWorld(was, world));
+				world.scale = scale;
+			}
+		}
 
 		// Fallout 4: 4SMP steps after the game's frame (Main::OnIdle), so the engine's next update
 		// recomputes world transforms from local ones before anything is drawn; a world transform written

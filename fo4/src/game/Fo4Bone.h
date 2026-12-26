@@ -35,6 +35,12 @@ namespace hdt
 		RE::NiPointer<RE::NiNode> m_node;
 		RE::NiPointer<RE::NiNode> m_skeleton;
 		RE::NiTransform m_restLocal;  // Fallout 4: the node's local transform when the bone was made (its NIF rest pose)
+		// Fallout 4 (26 December 2026): the skeleton's world transform when the step read it. The step's result is
+		// written a frame later (background step), after the actor has walked or turned on; the simulated pose is moved
+		// by the skeleton's motion since then, so breasts and butts don't trail one frame of it behind. The skeleton, not
+		// each bone's parent: a chain's parent is often simulated too, and its motion is already in the child's pose.
+		RE::NiTransform m_skeletonAtRead;
+		bool m_haveSkeletonAtRead = false;
 
 		static constexpr float kMaxScale = 100.0f;    // a parent scale above this is taken as a glitch too
 		static constexpr float kMinScale = 0.01f;     // a node scale below this is taken as a glitch, not a real size

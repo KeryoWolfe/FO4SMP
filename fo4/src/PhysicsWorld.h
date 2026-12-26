@@ -154,7 +154,7 @@ namespace FO4SMP
 		int _maxSubSteps = 4;
 		// 26 December 2026 (crowds): below _lowFpsThreshold, at most _lowFpsMaxSubSteps substeps a frame (0: no cap),
 		// so a slow frame doesn't make the next step bigger and the frame slower still.
-		int _lowFpsMaxSubSteps = 2;
+		int _lowFpsMaxSubSteps = 0;
 		float _lowFpsThreshold = 30.0f;
 		std::uint64_t _lowFpsFrames = 0;
 		// The step runs in an arena of this many threads (0 until Apply), leaving the game the rest of the CPU.

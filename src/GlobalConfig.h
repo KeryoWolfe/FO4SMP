@@ -53,7 +53,8 @@ namespace hdt
 		bool anchorLooseChains = true;  // Fallout 4 port: a simulated chain with no joint to anything animated is pinned at its top bone
 		// Fallout 4 port (26 December 2026), crowds:
 		float collisionDistance = 1000.0f;  // NPCs farther than this from the camera keep their physics but skip collisions (0: all collide)
-		int lowFpsMaxSubSteps = 2;          // below lowFpsThreshold, at most this many substeps a frame (0: no cap)
+		int lowFpsMaxSubSteps = 0;          // below lowFpsThreshold, at most this many substeps a frame (0: no cap; off since
+		                                    // 26 December 2026: the physics ran slow below 30 fps and lagged behind the body)
 		int lowFpsThreshold = 30;           // fps
 		int physicsThreads = 0;             // threads the physics step may use (0: half the CPU's threads)
 
