@@ -375,6 +375,13 @@ namespace hdt
 		if (path.empty()) {
 			return nullptr;
 		}
+		s_lastTimes = {};
+		auto mark = std::chrono::steady_clock::now();
+		auto lap = [&mark](double& a_into) {
+			const auto now = std::chrono::steady_clock::now();
+			a_into += std::chrono::duration<double, std::milli>(now - mark).count();
+			mark = now;
+		};
 
 		// Fallout 4: a user override of a physics XML: the same relative path under F4SE\Plugins\4SMP\overrides
 		// wins over the original (e.g. overrides\Meshes\A-Body\body\MaleBody.xml). Nothing ships there, so a
@@ -430,6 +437,7 @@ namespace hdt
 		XMLReader reader((uint8_t*)loaded.data(), loaded.size());
 		m_reader = &reader;
 
+		lap(s_lastTimes.read);
 		m_reader->nextStartElement();
 		if (m_reader->GetName() != "system") {
 			if (!old_system) {
@@ -528,6 +536,7 @@ namespace hdt
 			return nullptr;
 		}
 
+		lap(s_lastTimes.xml);
 		if (s_anchorLooseChains) {
 			anchorLooseChains(path.c_str());  // before the builds: bodies read their bones' kinematic flags
 		}
@@ -549,6 +558,7 @@ namespace hdt
 		}
 
 		m_deferredBuilds.clear();
+		lap(s_lastTimes.shapes);
 
 		if (m_reader->GetErrorCode() != Xml::ErrorCode::None) {
 			logger::error("xml parse error - {}", m_reader->GetErrorMessage());

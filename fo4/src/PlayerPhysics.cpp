@@ -1621,8 +1621,9 @@ namespace FO4SMP::PlayerPhysics
 				for (auto& bone : system->getBones()) {
 					dynamic += bone->m_rig.isStaticOrKinematicObject() ? 0 : 1;
 				}
-				logger::info("{}: {} built in {:.1f} ms: {} bones ({} simulated), {} collision bodies", Label(),
-					c.file, ms, system->getBones().size(), dynamic, system->meshes().size());
+				const auto& t = hdt::Fo4SystemCreator::s_lastTimes;
+				logger::info("{}: {} built in {:.1f} ms (read {:.1f}, XML {:.1f}, shapes {:.1f}, the rest {:.1f}): {} bones ({} simulated), {} collision bodies", Label(),
+					c.file, ms, t.read, t.xml, t.shapes, std::max(0.0, ms - t.read - t.xml - t.shapes), system->getBones().size(), dynamic, system->meshes().size());
 				if (Verbose()) {
 					Console::Print(std::format("4SMP: physics on the player from {} ({} bones simulated)", c.file, dynamic));
 				}
@@ -1785,6 +1786,11 @@ namespace FO4SMP::PlayerPhysics
 		// In a Sim Settlements town the same NPCs went out and back in every few seconds at 1,600-1,800 units
 		// (C1007C8D: 84 times in two hours), each time a rebuild and a hitch, for bodies too far away to see jiggle.
 		std::unordered_map<std::uint32_t, std::chrono::steady_clock::time_point> g_benchedUntil;
+		// 27 December 2026: at most one NPC build a frame. A build runs on the main thread (about 8-12 ms for a body), and
+		// two or three landing in one frame (73 frames in 90 minutes) were 20-40 ms stutters as NPCs came into range.
+		// The player never waits; an NPC whose turn hasn't come tries again next frame.
+		int g_npcBuildsThisFrame = 0;
+		std::uint64_t g_buildsDeferred = 0;
 		constexpr double kBenchSeconds = 60.0;
 		constexpr float kBenchNear = 1000.0f;  // nearer than this, a benched NPC may come back at once
 
@@ -2312,6 +2318,13 @@ namespace FO4SMP::PlayerPhysics
 			}
 
 			if (S().built.empty()) {
+				if (!S().isPlayer) {
+					if (g_npcBuildsThisFrame > 0) {
+						++g_buildsDeferred;
+						return;  // nextCheck unchanged: next frame
+					}
+					++g_npcBuildsThisFrame;
+				}
 				// NPCs: only what the attach hook saw (the scan's defaultBBPs.xml fallback is for the player).
 				static const hdt::DefaultBBPList kNone{};
 				Scan(a_root, S().isPlayer ? a_defaults : kNone);
@@ -2520,6 +2533,17 @@ namespace FO4SMP::PlayerPhysics
 	{
 		WorldGuard guard;
 		const auto now = std::chrono::steady_clock::now();
+		g_npcBuildsThisFrame = 0;
+		{
+			static auto s_nextReport = now + std::chrono::seconds(60);
+			if (now >= s_nextReport) {
+				s_nextReport = now + std::chrono::seconds(60);
+				if (g_buildsDeferred > 0) {
+					logger::info("Actor physics: {} NPC build(s) waited a frame or more in the last minute (one build a frame)", g_buildsDeferred);
+					g_buildsDeferred = 0;
+				}
+			}
+		}
 
 		auto& player = g_actors[0x14];
 		player.formID = 0x14;

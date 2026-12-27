@@ -83,6 +83,14 @@ namespace hdt
 		// Fallout 4 (26 December 2026): pin loose chains (solver.anchorLooseChains, see anchorLooseChains()).
 		static inline bool s_anchorLooseChains = true;
 
+		// 27 December 2026: where the last build's time went (read and parse the file; the XML's bones, joints and shapes;
+		// the shapes' deferred builds from the vertices), for the build log line.
+		struct BuildTimes
+		{
+			double read = 0.0, xml = 0.0, shapes = 0.0;
+		};
+		static inline BuildTimes s_lastTimes;
+
 	protected:
 		void anchorLooseChains(const char* a_file);
 
