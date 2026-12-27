@@ -35,7 +35,45 @@ namespace hdt
 		}
 		auto oldScale = m_currentTransform.getScale();
 
-		m_currentTransform = convertNi(m_node->world);
+		// 26 December 2026: a node's world transform can be stale: the game hadn't updated it. An NPC chosen for physics
+		// 2,000 units from the player, just after a cell load, had its breast, butt and vulva bones' nodes 2,100 units
+		// from her Root while every animated bone was on her body; the build read them there, every reset read them there
+		// again, and the joints to her body flung them at 24,000 units/s until she was quarantined. A node farther than
+		// kMaxDistanceFromParent from a sane parent is read from its parent and local transform instead (or, if that is
+		// far too, its rest local), and the node is put right.
+		RE::NiTransform nodeWorld = m_node->world;
+		if (auto* parent = m_node->parent) {
+			const auto& pw = parent->world;
+			auto tooFar = [&](const RE::NiTransform& a_t) {
+				const float dx = a_t.translate.x - pw.translate.x, dy = a_t.translate.y - pw.translate.y, dz = a_t.translate.z - pw.translate.z;
+				const float d2 = dx * dx + dy * dy + dz * dz;
+				return !std::isfinite(d2) || d2 > kMaxDistanceFromParent * kMaxDistanceFromParent;
+			};
+			const bool parentSane = std::isfinite(pw.scale) && pw.scale >= kMinScale && pw.scale <= kMaxScale &&
+			                        std::isfinite(pw.translate.x) && std::isfinite(pw.translate.y) && std::isfinite(pw.translate.z);
+			if (parentSane && tooFar(nodeWorld)) {
+				auto fixed = fo4::Compose(pw, m_node->local);
+				bool usedRest = false;
+				if (tooFar(fixed)) {
+					fixed = fo4::Compose(pw, m_restLocal);
+					usedRest = true;
+				}
+				if (!tooFar(fixed)) {
+					if (!m_reportedStaleWorld) {
+						m_reportedStaleWorld = true;
+						logger::warn("Bone {}: its node's world transform was {:.0f} units from its parent '{}' (stale); read from the parent and its {} instead",
+							m_name.c_str(), std::sqrt((nodeWorld.translate.x - pw.translate.x) * (nodeWorld.translate.x - pw.translate.x) + (nodeWorld.translate.y - pw.translate.y) * (nodeWorld.translate.y - pw.translate.y) + (nodeWorld.translate.z - pw.translate.z) * (nodeWorld.translate.z - pw.translate.z)),
+							parent->name.c_str(), usedRest ? "rest local transform" : "local transform");
+					}
+					if (usedRest) {
+						m_node->local = m_restLocal;
+					}
+					m_node->world = fixed;
+					nodeWorld = fixed;
+				}
+			}
+		}
+		m_currentTransform = convertNi(nodeWorld);
 
 		auto newScale = m_currentTransform.getScale();
 

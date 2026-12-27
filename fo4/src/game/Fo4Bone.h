@@ -53,6 +53,7 @@ namespace hdt
 		bool m_reportedBadWrite = false;
 		bool m_reportedBadScale = false;
 		bool m_reportedBadLocal = false;
+		bool m_reportedStaleWorld = false;
 		int m_scaleJumpReads = 0;
 	};
 }

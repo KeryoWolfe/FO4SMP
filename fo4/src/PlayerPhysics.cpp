@@ -1781,6 +1781,12 @@ namespace FO4SMP::PlayerPhysics
 		constexpr double kQuarantineSeconds = 60.0;
 		std::unordered_map<std::uint32_t, std::vector<std::chrono::steady_clock::time_point>> g_resetTimes;
 		std::unordered_map<std::uint32_t, std::chrono::steady_clock::time_point> g_quarantined;  // until
+		// 26 December 2026: an NPC pushed out of the nearest set waits before it can come back, unless it comes near.
+		// In a Sim Settlements town the same NPCs went out and back in every few seconds at 1,600-1,800 units
+		// (C1007C8D: 84 times in two hours), each time a rebuild and a hitch, for bodies too far away to see jiggle.
+		std::unordered_map<std::uint32_t, std::chrono::steady_clock::time_point> g_benchedUntil;
+		constexpr double kBenchSeconds = 60.0;
+		constexpr float kBenchNear = 1000.0f;  // nearer than this, a benched NPC may come back at once
 
 		// After an explosion: the simulated bones of the actor(s) whose bones exploded back on their rest pose, at
 		// rest. Only those actors: resetting everyone made the player's penis snap straight and shake whenever a
@@ -2338,6 +2344,7 @@ namespace FO4SMP::PlayerPhysics
 		{
 			std::erase_if(g_quarantined, [&](const auto& e) { return a_now >= e.second; });
 			std::erase_if(g_noCollision, [&](const auto& e) { return a_now >= e.second; });
+			std::erase_if(g_benchedUntil, [&](const auto& e) { return a_now >= e.second; });
 			struct Near
 			{
 				float rank;
@@ -2382,7 +2389,8 @@ namespace FO4SMP::PlayerPhysics
 							logger::info("NPC {:08X} physics: dead; only placed (smp.skipDeadActors)", a.formID);
 						}
 					}
-					if (!dead && g_npcPhysics && !g_quarantined.contains(a.formID) && !g_unsimulatable.contains(a.formID) && g_maxActive > 1 && d <= g_npcDistance + (active ? kNpcKeepBonus : 0.0f)) {
+					const bool benched = !active && d > kBenchNear && g_benchedUntil.contains(a.formID);
+					if (!dead && !benched && g_npcPhysics && !g_quarantined.contains(a.formID) && !g_unsimulatable.contains(a.formID) && g_maxActive > 1 && d <= g_npcDistance + (active ? kNpcKeepBonus : 0.0f)) {
 						simulate.push_back({ held ? -1.0f : active ? std::max(0.0f, d - kNpcKeepBonus) : d, d, &a });
 					} else if (d <= kPlaceDistance) {
 						place.push_back({ d, d, &a });
@@ -2415,6 +2423,9 @@ namespace FO4SMP::PlayerPhysics
 				} else if (state.simulate != a_simulate) {
 					g_current = &state;
 					Drop(a_simulate ? "now simulated" : "now only placed (not among the nearest, or quarantined)");
+					if (!a_simulate) {
+						g_benchedUntil[a->formID] = a_now + Seconds(kBenchSeconds);
+					}
 					state.simulate = a_simulate;
 					state.simulatedSince = a_now;
 					// 6 December 2026: the switch left the body's added bones (breasts, penis) unplaced for a second
