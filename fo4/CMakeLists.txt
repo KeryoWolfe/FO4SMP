@@ -8,7 +8,7 @@ cmake_minimum_required(VERSION 3.25)
 project(
 
 	FO4SMP
-	VERSION 1.1.0
+	VERSION 2.0.0
 	LANGUAGES CXX
 )
 
@@ -22,7 +22,7 @@ endif()
 
 # Release names are V1, V2, V3...; a fix after a release adds .1, .2... (V1.1, V1.2). FO4SMP_RELEASE_NAME is what the
 # log, the console and the archive show. The numeric version above is what F4SE reads: V1 = 1.0.0, V1.1 = 1.1.0, V2 = 2.0.0.
-set(FO4SMP_RELEASE_NAME "V1.1")
+set(FO4SMP_RELEASE_NAME "V2")
 
 # The name players see: 4SMP.dll, 4SMP.log, F4SE\Plugins\4SMP, MCM\Config\4SMP, the archive. FO4SMP (the project, the
 # repository, CMake variables and the C++ namespace) is the internal name; a C++ name can't start with a digit.

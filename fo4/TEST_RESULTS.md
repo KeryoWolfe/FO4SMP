@@ -176,3 +176,27 @@ Same setup, build before `affa915` and `0bc412b`. Physics core, configs and defa
 - Run 67 (OG, V1.1, 20 November 2026): outfit change, pass. Outfit on: "dropped 1 system(s) ('NakedTorso ... SkinNaked' is no longer attached)"; off: TWB body rebuilt in 8.9 ms; a physics outfit attached at 20:25:42: dropped and rebuilt (8.1 ms). No errors. V1.1's test plan complete for OG and AE; NG not run.
 - Run 68 (OG, V1.1 with findNode = GetObjectByName only, aeba7d1, 21 November 2026, about an hour): pass. Address check 31 OK, 1 hooked, 0 failed; frame hook +0xBB; attach hook ApplySkinnedObjects +0x182 and helper +0x62; 7 of 7 functions. 214 builds; 0 "aren't in this skeleton", 0 "isn't in the skeleton", 0 errors. 2-3 ms physics step at 48 fps. Explosions: A-Body penis chains (known); 4 of `Breast_skin_SMP.L` with `LLeg_Thigh_Low_skin_SMPF` on two NPCs (0019DEFC, 000BDB18): a body other than TWB (TWB's bones are `..._TWB`); not investigated.
 - Run 69 (AE, V1.1 with findNode = GetObjectByName only, aeba7d1, 22 November 2026, about 80 minutes): pass. Address check 30 OK, 2 hooked, 0 failed; frame hook +0xCB; attach hook +0x192 and +0x1BB; 7 of 7 functions. 159 builds; 0 "aren't in this skeleton", 0 "isn't in the skeleton", 0 errors. 0.7-1.2 ms physics step. Breast explosions: player TWB 9 in 80 minutes (run 63, before the hand-tag fix: about 100 per 10 s), one TWB NPC 2, the `Breast_skin_SMP` body 5 (two NPCs); penis chains as known. V1.1 ready for its release archive.
+- Runs 70-75 (AE, 21-25 December 2026), explosions and helicoptering on every build since the Visual Studio update:
+  the in-game capture replay solved each captured substep again with a fresh solver and got the same wrong speeds
+  (10^6-10^12 units/s); GCC-built Bullet 3.25 replays of the same files were sane. Building the plugin and Bullet with
+  MSVC 14.44 instead of 14.51/14.52: **pass**, 0 explosions (user: "SUCCESS"). Dead-NPC physics back on by default.
+- Run 76 (AE, background step 576de06, 25-26 December 2026, crowds of 20-37 simulated NPCs): main-thread cost
+  0.2-1.2 ms a frame (was 10-15 ms). A stretch at 8-13 fps traced to GT Softbody self-contacts (2,000-4,300 contact
+  pairs a substep) and the step competing for every core.
+- Run 77 (AE, crowd settings 4847487, 26 December 2026, 74 min): contact pairs about 75 a substep, step about 11 ms
+  with 22 NPCs, frame rate 26-29 fps whatever the NPC count; Engine Overdrive's sampler put 4SMP at 2.8% of the main
+  thread (was about 25%). User report: breasts and butts trailed the body and faces lagged in crowds.
+- Run 78 (AE, lag fix c37d4a6 and face placement 0ce38b9, 26 December 2026, 2 h 20 min): no trailing (user). Face
+  bind-data placement measured 0.00 units on every face. Vehicle carry fired (1,200-1,400 units/s skeletons carried
+  to 700); user rode a motorcycle: no stretching or trailing, physics resets on dismount. A GT Softbody NPC built just
+  after a cell load had her soft bones' nodes 2,100 units from her body and blew up until quarantined (19:40).
+  Crash at 21:46 in an SS2 Chapter 2 static collection's collision on a cell load (4SMP not on the stack).
+- Run 79 (AE, bench and stale-node guard b005a63, 26-27 December 2026, 35 min): the guard read stale GT nodes from
+  their parents (441 bones); no GT blowup. Crash at 00:08 in shadow rendering (FasterShadows on the stack, 4SMP
+  not; 4SMP never frees face nodes).
+- Run 80 (AE, b005a63, 27 December 2026, 91 min): **pass**: no crash, no capture, no quarantine; 299 builds (8.3 ms
+  average), 73 frames with two or more builds.
+- Run 81 (AE, one build a frame a452d0d, 27 December 2026, 64 min): **pass**: builds for different NPCs never share
+  a frame (30 pairs left are one NPC's body and Tablet Holster, about 2 ms more); body builds 10.3 ms: read 1.1,
+  XML 7.8, shapes 1.4. No pinned chains. Crash at 07:32 in a spell hit effect on an AI task thread (4SMP not on
+  the stack).

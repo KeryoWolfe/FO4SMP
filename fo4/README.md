@@ -13,7 +13,7 @@ check) is used from the upstream tree unchanged apart from one compile switch an
 - Addresses and how each was verified: `ADDRESSES.md` (plus `src/Offsets.h`, checked by `src/AddressCheck.cpp` at load).
 - Plan and audit: the claude.ai project doc `FSMP_FO4_PORT.md` and `../FO4_PORT.md`.
 
-## State: V1.1 ready (OG and AE tested in game; NG untested)
+## State: V2 ready (AE tested in game; OG and NG as V1.1)
 
 | Milestone | |
 |---|---|
@@ -23,9 +23,13 @@ check) is used from the upstream tree unchanged apart from one compile switch an
 | 4. Armor and actors | Call-site hooks on `BipedAnim::AttachSkinnedObject`; NPC selection by distance with hysteresis, placement tier, staged quarantine of exploding NPCs, culling by camera view, reset on save load. |
 | 5. Heads, hair, scripts, settings | Per-actor face bone nodes and head part physics (SMP Head, SMP hair), BA2 reading, DynamicHDT natives with co-save persistence, MCM page, XSD validation. |
 | 6. Release | V1 (AE): this document set, quiet logging (verbose switch), release archive target, the test plan's pass. |
+| 8. V2 | MSVC 14.44 build (14.5x miscompiles Bullet), background step, crowd settings, vehicles, helper nodes and the unusual-body nets, stale-node guard, one build a frame (`CHANGELOG.md`). |
 | 7. OG and NG (V1.1) | Every ID as `{ OG, NG, AE }` (`src/Offsets.h`, `ADDRESSES.md` "OG and NG"); the address check reads the running game's Address Library file and checks OG's own first bytes; hook call sites found at load from the unwind table (`src/CodeScan.*`); `F4SEPlugin_Query` for OG's F4SE. |
 
-Open problems: penis-vs-legs collision instability (stopgap override), physics step cost with dozens of NPCs.
+Open problems: penis-vs-legs collision (stopgap on by default, to retest now the compiler is fixed); why the game
+leaves GT Softbody's bone nodes far from the body (the stale-node guard handles it); female SMP Head mouths sway more
+than male ones (same XML; the female head mesh's weights are the suspect). Next: physics that adapts to the body
+(claude.ai project doc `4SMP_BODY_ADAPTIVE_PHYSICS.md`).
 
 ## Layout
 
@@ -43,8 +47,11 @@ Open problems: penis-vs-legs collision instability (stopgap override), physics s
 
 ## Build
 
-Requirements: Visual Studio 2022 or 2026 (C++ desktop workload, with CMake and Ninja), vcpkg with `VCPKG_ROOT` set.
-Build from the newest Visual Studio's x64 Native Tools prompt (`cmake/triplets` builds dependencies with it).
+Requirements: Visual Studio 2022 or 2026 (C++ desktop workload, with CMake and Ninja), vcpkg with `VCPKG_ROOT` set,
+and **the MSVC v143 toolset (14.4x, Visual Studio 2022's; 14.44 tested)**. With Visual Studio 2026, add "MSVC v143 -
+VS 2022 C++ x64/x86 build tools (v14.44)" in the installer's Individual components. MSVC 14.51 and 14.52 build a
+Bullet whose solver gives wrong answers (bones fly off); FSMP pins 14.44 for the same reason. `build.bat` picks the
+newest installed 14.4x (`set FO4SMP_MSVC=14.44` to choose) and the triplet builds the dependencies with the same one.
 
 ```
 git submodule update --init --recursive

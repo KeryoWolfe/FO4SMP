@@ -1,4 +1,4 @@
-# 4SMP V1.1
+# 4SMP V2
 
 Faster HDT-SMP (FSMP), the Skyrim skinned-mesh physics plugin, ported to Fallout 4. It simulates the physics that
 bodies, outfits, heads and hair describe in an HDT-SMP physics XML: soft bodies, genitals, breasts, hair, cloth.
@@ -46,6 +46,11 @@ other mods swapped through DynamicHDT with "persist" on, and F4SE ignores that d
 - NPCs: the nearest ones within reach are simulated (`maximumActiveSkeletons` in `configs.json`, or the settings
   page). Those beyond keep their bodies' rest shape without physics. NPCs out of the camera's view for a second
   pause and resume when seen again.
+- The physics runs on its own thread while the game draws, so 4SMP costs the game's main thread about a millisecond a
+  frame even with 20-30 NPCs. NPCs far from the camera keep their physics but skip collisions.
+- Riding a vehicle carries the physics along, so nothing stretches behind; getting off resets it.
+- Bodies built unlike the usual ones (GT Softbody's anchor nodes, bones the skeleton lacks) are handled; problems are
+  named in the log instead of bodies falling to the floor.
 - Physics pauses with the game (pause menu, Pip-Boy, other pausing menus).
 - Everything is rebuilt when a save loads, when an outfit changes and when a hairstyle changes.
 - XMLs and meshes are read loose or from BA2 archives.
@@ -61,6 +66,17 @@ other mods swapped through DynamicHDT with "persist" on, and F4SE ignores that d
 - **`F4SE\Plugins\4SMP\configs.json`**: FSMP's settings (solver, wind, `maximumActiveSkeletons`...). Put your own
   changes in `userConfigs.json` beside it (same layout, only the values you change), so updates don't overwrite them.
   Example: `{ "smp": { "maximumActiveSkeletons": 20 } }`.
+- **Performance settings** (`solver` in `configs.json`; defaults suit most setups):
+
+  | Key | Default | |
+  |---|---|---|
+  | `backgroundStep` | `true` | The physics step runs on its own thread. `false`: on the main thread, as in V1.1. |
+  | `collisionDistance` | `1000` | NPCs farther than this from the camera skip collisions. `0`: all collide. |
+  | `physicsThreads` | `0` | Threads the physics may use. `0`: half your CPU's threads. |
+  | `lowFpsMaxSubSteps` | `0` | Below `lowFpsThreshold` fps, at most this many physics steps a frame. `0`: no cap. |
+  | `anchorLooseChains` | `true` | A simulated chain with no joint to anything animated is pinned at its top bone. |
+  | `brokenBoneNet` | `true` | A bone the solver breaks is put back and stopped. |
+
 - **Overrides**: a file at `F4SE\Plugins\4SMP\overrides\<path>` is used instead of `Data\<path>`. For example
   `overrides\Meshes\A-Body\body\MaleBody.xml` replaces A-Body's XML without touching A-Body.
 - **`defaultBBPs.xml`**: maps shape names to an XML, for meshes that don't name one.
@@ -70,13 +86,16 @@ other mods swapped through DynamicHDT with "persist" on, and F4SE ignores that d
 - **A-Body's penis against the legs** can make the penis chain jitter or fly out. 4SMP works around it by
   default: the settings page's "A-Body: Penis Doesn't Collide With Legs" (on) makes those two collision bodies ignore
   each other; everything else collides as A-Body intends. The cause is still being looked for.
-- **Many NPCs cost frame time**: about 3 ms per physics step with the default 4 simulated NPCs, 13-19 ms with
-  20 and 24-31 ms with 40 (one test setup). Leave "Pause Off-Screen NPCs" on, and raise the count gradually.
+- **Many NPCs:** the physics step runs beside the game, so the frame rate barely changes with the number of simulated
+  NPCs (one test: 29 fps with 5-9, 26 fps with 30 or more). Building an NPC's physics still takes 8-12 ms on the
+  main thread, once, when it comes into range; 4SMP builds at most one a frame.
+- Physics results show one frame late (as in Skyrim's FSMP), moved along with the body so it isn't visible.
 - An NPC gets face or hair physics only if 4SMP has seen it attach an outfit or body (nearly all do).
 - Not ported from FSMP: its console commands (`smp ...`), its in-game menu, its NIF checks, wind (off by default),
   first-person physics.
 - Tested on one setup: Fallout 4 1.11.240 (Steam), F4SE, Mod Organizer 2, with LooksMenu, A-Body, TWB SMP, SMP
   Head, Modular SMP Hairstyles and 4Stim. Anything else is untested, not unsupported.
+- V2 was tested on AE (1.11.240). OG and NG use V1.1's checked addresses but weren't tested again.
 - OG (1.10.163) and NG (1.10.984): new in V1.1. OG was tested in game (GOG 1.10.163, F4SE 0.6.23); NG has not been.
   Every address was checked against those versions' Address Library files, and 4SMP checks them again when the
   game starts (its log lists each one).

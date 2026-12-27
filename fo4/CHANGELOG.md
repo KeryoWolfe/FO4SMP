@@ -2,6 +2,64 @@
 
 4SMP (called FO4SMP until V1.1), Faster HDT-SMP for Fallout 4. Releases are numbered V1, V2, V3...; a fix after a release adds .1, .2... (V1.1). Dates are when a change was tested in game (`TEST_RESULTS.md`).
 
+## V2 (27 December 2026)
+
+Fallout 4 1.11.240 (AE) tested in game, 21-27 December 2026. OG and NG use the same addresses as V1.1 and weren't
+re-tested.
+
+### Stability
+
+- **Build with MSVC 14.44 (the Visual Studio 2022 toolset).** Bullet built by MSVC 14.51 or 14.52 (Visual Studio
+  2026) solves wrongly: bones flew off at a million times the right speed (shown by replaying captured physics in
+  the game and outside it). Most of V1.1's explosions, penis "helicoptering" and dead-NPC blowups were this.
+  `build.bat` picks the newest installed 14.4x and builds the dependencies with it; CMake warns on 14.5x.
+- A bone the solver breaks (non-finite, or faster than 10,000 units/s) goes back to where it was at the start of the
+  substep and stops; joints the solver broke switch back on. Healthy bones are untouched (`solver.brokenBoneNet`).
+- Soft contacts: simulated bones push against animated ones, and against each other, like a stiff spring instead of
+  a hard wall, so a bone pressed between two bodies doesn't get shot out.
+- Physics on dead NPCs is back on by default (`smp.skipDeadActors` false): their explosions were the compiler.
+- A bone whose node the game left far from its body (seen on GT Softbody bodies built just after a cell load, 2,000
+  units away) is read from its parent instead, and the node put right.
+- No spring on a locked joint axis; the floor square doesn't push up bones already under it; a joint is never
+  stretched more than 6 units past its length when first seen (the leash).
+- Face shapes fall back to the NIF's vertex positions when the game's buffer holds garbage.
+
+### Performance
+
+- **The physics step runs on its own thread** (`solver.backgroundStep`, on) while the game makes the next frame. On
+  the main thread 4SMP now costs 0.3-1.1 ms a frame with 5-30 NPCs (it was 10-15 ms with 20). Results are written
+  the next frame, moved by how far each skeleton walked or turned meanwhile, so nothing trails behind.
+- NPCs farther than 1,000 units from the camera keep their physics but skip collisions (`solver.collisionDistance`).
+- The step uses at most half the CPU's threads, leaving the game the rest (`solver.physicsThreads`).
+- At most one NPC is built a frame; two or three builds landing in one frame were 20-40 ms stutters.
+- An NPC keeps physics at least 45 s once chosen, and one pushed out of the nearest set waits a minute before it can
+  come back (unless it comes within 1,000 units): in towns the same NPCs swapped in and out every few seconds.
+- Optional: below a frame rate, cap the substeps a frame (`solver.lowFpsMaxSubSteps`, off by default).
+
+### Bodies, faces, vehicles
+
+- **Vehicles:** a skeleton moving faster than 700 units/s (a Vertibird, a modded car or motorcycle) carries its bones
+  along, so breasts and genitals don't stretch behind or clip through the seat. Getting off resets the physics.
+- **Helper nodes:** nodes a body's NIF has but no skin uses (GT Softbody's anchors) are made by 4SMP under their NIF
+  parent, as Skyrim's FSMP does, so XMLs that name them work. GT Softbody's breasts, butt and vulva no longer fall
+  to the floor.
+- Unusual bodies: an added bone whose NIF parent is nowhere is placed from the skin's bind data instead of at the
+  feet; a simulated chain with no joint to anything animated is pinned at its top bone instead of falling for ever
+  (`solver.anchorLooseChains`). Both are logged.
+- Face bones follow their own face mesh's bind data; a face bone's stored pose is never worked out from an unplaced
+  parent; NPCs' face and added bones are placed 0.1 s after their 3D appears.
+- A crash on a freed anchor node (outfit change) is fixed.
+
+### Settings and logs
+
+- New `configs.json` keys under `solver`: `backgroundStep`, `collisionDistance`, `physicsThreads`,
+  `lowFpsMaxSubSteps`, `lowFpsThreshold`, `anchorLooseChains`, `brokenBoneNet`, and the test switches
+  `singleThreaded` and `simdSolver`. A build no longer overwrites an existing `configs.json`.
+- The timing line splits each frame's physics into read, collision, solver, integrate and write; build lines split
+  each build into reading, the XML and the shapes.
+- Physics capture: when the solver breaks a bone, its group is written to `4SMP-capture-N.txt` (up to three a
+  session) and solved again in the game, for reports.
+
 ## V1.1 (20 November 2026)
 
 - **Renamed to 4SMP** (25 November 2026): `4SMP.dll`, `4SMP.log`, `F4SE\Plugins\4SMP\`, MCM page "4SMP Physics".
