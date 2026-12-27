@@ -2539,7 +2539,7 @@ namespace FO4SMP::PlayerPhysics
 			if (now >= s_nextReport) {
 				s_nextReport = now + std::chrono::seconds(60);
 				if (g_buildsDeferred > 0) {
-					logger::info("Actor physics: {} NPC build(s) waited a frame or more in the last minute (one build a frame)", g_buildsDeferred);
+					logger::info("Actor physics: an NPC build waited for the next frame {} time(s) in the last minute (one build a frame)", g_buildsDeferred);
 					g_buildsDeferred = 0;
 				}
 			}
