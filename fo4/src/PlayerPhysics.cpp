@@ -2363,6 +2363,7 @@ namespace FO4SMP::PlayerPhysics
 				float rank;
 				float distance;
 				const AttachHook::PhysicsActor* actor;
+				const char* why = "";  // 27 December 2026: why a placed NPC isn't simulated, for the drop line
 			};
 			std::vector<Near> simulate, place;
 			if (a_playerRoot) {
@@ -2403,16 +2404,31 @@ namespace FO4SMP::PlayerPhysics
 						}
 					}
 					const bool benched = !active && d > kBenchNear && g_benchedUntil.contains(a.formID);
-					if (!dead && !benched && g_npcPhysics && !g_quarantined.contains(a.formID) && !g_unsimulatable.contains(a.formID) && g_maxActive > 1 && d <= g_npcDistance + (active ? kNpcKeepBonus : 0.0f)) {
+					// 27 December 2026: a held NPC keeps its place out to twice the reach (a one-frame jump in its
+					// distance shouldn't cost a rebuild); in a town, NPCs were dropped 3 s after being chosen with
+					// slots free.
+					const float reach = g_npcDistance + (held ? g_npcDistance + kNpcKeepBonus : active ? kNpcKeepBonus : 0.0f);
+					const char* why = dead                                  ? "dead" :
+					                  benched                               ? "benched" :
+					                  !g_npcPhysics                         ? "NPC physics off" :
+					                  g_quarantined.contains(a.formID)      ? "quarantined" :
+					                  g_unsimulatable.contains(a.formID)    ? "can't be simulated" :
+					                  g_maxActive <= 1                      ? "no NPC slots" :
+					                  d > reach                             ? "out of reach" :
+					                                                          nullptr;
+					if (!why) {
 						simulate.push_back({ held ? -1.0f : active ? std::max(0.0f, d - kNpcKeepBonus) : d, d, &a });
 					} else if (d <= kPlaceDistance) {
-						place.push_back({ d, d, &a });
+						place.push_back({ d, d, &a, why });
 					}
 				}
 				std::ranges::sort(simulate, {}, &Near::rank);
 				if (simulate.size() > static_cast<std::size_t>(std::max(0, g_maxActive - 1))) {
 					// The rest are placed, so their bodies keep their shape.
-					place.insert(place.end(), simulate.begin() + (g_maxActive - 1), simulate.end());
+					for (auto i = simulate.begin() + (g_maxActive - 1); i != simulate.end(); ++i) {
+						i->why = "not among the nearest";
+						place.push_back(*i);
+					}
 					simulate.resize(g_maxActive - 1);
 				}
 			}
@@ -2435,7 +2451,8 @@ namespace FO4SMP::PlayerPhysics
 					}
 				} else if (state.simulate != a_simulate) {
 					g_current = &state;
-					Drop(a_simulate ? "now simulated" : "now only placed (not among the nearest, or quarantined)");
+					Drop(a_simulate ? std::string{ "now simulated" } :
+					                  std::format("now only placed: {}, {:.0f} units from the player", a_near.why, a_near.distance));
 					if (!a_simulate) {
 						g_benchedUntil[a->formID] = a_now + Seconds(kBenchSeconds);
 					}
