@@ -258,6 +258,7 @@ namespace FO4SMP::PlayerPhysics
 			bool systemsBuilt = false;
 		};
 		std::unordered_map<std::uint32_t, FaceNodes> g_faces;
+		std::uint64_t g_faceNodesPutBack = 0;  // simulated face nodes put back on their parents (UpdateFaceNodes)
 		// Nodes of faces whose 3D went away: a skin instance may still point at them, so they are never freed.
 		std::vector<RE::NiPointer<RE::NiNode>> g_faceGraveyard;
 
@@ -624,8 +625,34 @@ namespace FO4SMP::PlayerPhysics
 			// While the actor's physics is suspended (out of view), simulated nodes follow too, from their last local
 			// transform, so hair stays on the head and resumes from there.
 			for (const auto& n : it->second.nodes) {
-				if (n->parent && (S().suspended || !it->second.simulated.contains(n.get()))) {
+				if (!n->parent) {
+					continue;
+				}
+				if (S().suspended || !it->second.simulated.contains(n.get())) {
 					n->world = hdt::fo4::Compose(n->parent->world, n->local);
+					continue;
+				}
+				// 1 January 2027: a simulated face node is moved only by 4SMP's writes (it isn't in the scene graph),
+				// so a frame without one (no step, a result dropped while systems changed, a write refused after a
+				// teleport) left it where it was: faces stretched to a spot thousands of units away after followers
+				// teleported, and the stretched head made the character vanish. A face node farther than 250 units
+				// from its parent goes back onto it (from its local transform, or the NIF's if that is far too).
+				const auto& c = n->world.translate;
+				const auto& pw = n->parent->world.translate;
+				const float dx = c.x - pw.x, dy = c.y - pw.y, dz = c.z - pw.z;
+				const float d2 = dx * dx + dy * dy + dz * dz;
+				if (!(d2 <= 250.0f * 250.0f)) {
+					auto fixed = hdt::fo4::Compose(n->parent->world, n->local);
+					const auto& f = fixed.translate;
+					const float fx = f.x - pw.x, fy = f.y - pw.y, fz = f.z - pw.z;
+					if (!(fx * fx + fy * fy + fz * fz <= 250.0f * 250.0f)) {
+						if (const auto rest = it->second.nifLocal.find(n.get()); rest != it->second.nifLocal.end()) {
+							n->local = rest->second;
+							fixed = hdt::fo4::Compose(n->parent->world, n->local);
+						}
+					}
+					n->world = fixed;
+					++g_faceNodesPutBack;
 				}
 			}
 		}
@@ -2558,6 +2585,10 @@ namespace FO4SMP::PlayerPhysics
 				if (g_buildsDeferred > 0) {
 					logger::info("Actor physics: an NPC build waited for the next frame {} time(s) in the last minute (one build a frame)", g_buildsDeferred);
 					g_buildsDeferred = 0;
+				}
+				if (g_faceNodesPutBack > 0) {
+					logger::info("Actor physics: {} stranded face node(s) put back on their parents in the last minute", g_faceNodesPutBack);
+					g_faceNodesPutBack = 0;
 				}
 			}
 		}
