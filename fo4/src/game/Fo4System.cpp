@@ -540,6 +540,7 @@ namespace hdt
 		if (s_anchorLooseChains) {
 			anchorLooseChains(path.c_str());  // before the builds: bodies read their bones' kinematic flags
 		}
+		setReferences();
 
 		if (m_deferredBuilds.size() > 2) {
 			tbb::parallel_for_each(
@@ -1430,6 +1431,34 @@ namespace hdt
 	// to its anchors fail (a node the game never makes, a typo, a body set up unlike the bodies 4SMP was tested
 	// with). Each such chain is pinned at its top bone (nearest the skeleton's root), which then follows its node
 	// like any kinematic bone, so the rest still swings from it instead of falling away.
+	// 1 January 2027: each simulated bone's reference for carrying its written pose (Fo4Bone::m_refLevels): the nearest
+	// ancestor node that this system doesn't simulate, usually the animated bone its chain hangs from (the head for
+	// face bones).
+	void Fo4SystemCreator::setReferences()
+	{
+		std::unordered_set<RE::NiNode*> simulated;
+		for (auto& b : m_mesh->m_bones) {
+			auto* bone = static_cast<Fo4Bone*>(b.get());
+			if (!bone->m_rig.isStaticOrKinematicObject() && bone->m_node) {
+				simulated.insert(bone->m_node.get());
+			}
+		}
+		for (auto& b : m_mesh->m_bones) {
+			auto* bone = static_cast<Fo4Bone*>(b.get());
+			bone->m_refLevels = -1;
+			if (bone->m_rig.isStaticOrKinematicObject() || !bone->m_node) {
+				continue;
+			}
+			RE::NiNode* n = bone->m_node->parent;
+			for (int levels = 1; n && levels <= 32; ++levels, n = n->parent) {
+				if (!simulated.contains(n)) {
+					bone->m_refLevels = levels;
+					break;
+				}
+			}
+		}
+	}
+
 	void Fo4SystemCreator::anchorLooseChains(const char* a_file)
 	{
 		auto& bones = m_mesh->m_bones;

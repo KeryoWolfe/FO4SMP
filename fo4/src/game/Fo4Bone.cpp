@@ -29,9 +29,11 @@ namespace hdt
 
 	void Fo4Bone::readTransform(float timeStep)
 	{
-		if (timeStep > RESET_PHYSICS && m_skeleton) {  // a step's read (resets also read, mid-write, and must not move the reference)
-			m_skeletonAtRead = m_skeleton->world;
-			m_haveSkeletonAtRead = true;
+		if (timeStep > RESET_PHYSICS) {  // a step's read (resets also read, mid-write, and must not move the reference)
+			if (auto* ref = referenceNode()) {
+				m_skeletonAtRead = ref->world;
+				m_haveSkeletonAtRead = true;
+			}
 		}
 		auto oldScale = m_currentTransform.getScale();
 
@@ -297,9 +299,10 @@ namespace hdt
 
 		// 26 December 2026: carry the pose along with the skeleton's motion since the read (see m_skeletonAtRead). Only
 		// for sane transforms and a move under 250 units (a bigger one is a jump, which resets the system).
-		if (m_haveSkeletonAtRead && m_skeleton && !s_worldOnly) {
+		auto* ref = referenceNode();
+		if (m_haveSkeletonAtRead && ref && !s_worldOnly) {
 			const auto& was = m_skeletonAtRead;
-			const auto& now = m_skeleton->world;
+			const auto& now = ref->world;
 			const float dx = now.translate.x - was.translate.x, dy = now.translate.y - was.translate.y, dz = now.translate.z - was.translate.z;
 			const bool sane = std::isfinite(was.scale) && was.scale >= kMinScale && was.scale <= kMaxScale &&
 			                  std::isfinite(now.scale) && now.scale >= kMinScale && now.scale <= kMaxScale &&
