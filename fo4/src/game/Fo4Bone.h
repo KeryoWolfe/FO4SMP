@@ -39,8 +39,9 @@ namespace hdt
 		// written a frame later (background step), after the actor has walked or turned on; the simulated pose is moved
 		// by the skeleton's motion since then, so breasts and butts don't trail one frame of it behind. The skeleton, not
 		// each bone's parent: a chain's parent is often simulated too, and its motion is already in the child's pose.
-		RE::NiTransform m_skeletonAtRead;
+		RE::NiTransform m_skeletonAtRead;  // the reference node's world at the read (see referenceNode)
 		bool m_haveSkeletonAtRead = false;
+		RE::NiTransform m_actorAtRead;  // the skeleton's own world at the read: the fallback when the reference lags
 		// 1 January 2027: the motion carried is that of the bone's nearest animated ancestor, not the whole skeleton's:
 		// with the skeleton's, a head turning or bobbing (running) left face bones a frame behind the head, trailing and
 		// catching up (beards showed it). m_refLevels parents up from the node (set by Fo4SystemCreator::setReferences);
