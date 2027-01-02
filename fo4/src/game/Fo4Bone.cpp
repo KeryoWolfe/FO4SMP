@@ -34,9 +34,6 @@ namespace hdt
 				m_skeletonAtRead = ref->world;
 				m_haveSkeletonAtRead = true;
 			}
-			if (m_skeleton) {
-				m_actorAtRead = m_skeleton->world;
-			}
 		}
 		auto oldScale = m_currentTransform.getScale();
 
@@ -303,28 +300,8 @@ namespace hdt
 		// 26 December 2026: carry the pose along with the skeleton's motion since the read (see m_skeletonAtRead). Only
 		// for sane transforms and a move under 250 units (a bigger one is a jump, which resets the system).
 		auto* ref = referenceNode();
-		const RE::NiTransform* wasRef = &m_skeletonAtRead;
-		// 1 January 2027: on a vehicle the game moves the actor before its skeleton's bones catch up, so the bone
-		// reference hadn't moved when the result was written and breasts trailed into the chest. When the reference's
-		// move disagrees with the actor's by more than a head bob or a step could (5 units, or half the actor's move),
-		// the actor's move is used instead.
-		if (ref && m_skeleton && ref != m_skeleton.get()) {
-			const auto& r0 = m_skeletonAtRead.translate;
-			const auto& r1 = ref->world.translate;
-			const auto& a0 = m_actorAtRead.translate;
-			const auto& a1 = m_skeleton->world.translate;
-			const float rx = r1.x - r0.x, ry = r1.y - r0.y, rz = r1.z - r0.z;
-			const float ax = a1.x - a0.x, ay = a1.y - a0.y, az = a1.z - a0.z;
-			const float dx = rx - ax, dy = ry - ay, dz = rz - az;
-			const float actorMove = std::sqrt(ax * ax + ay * ay + az * az);
-			const float slack = std::max(5.0f, 0.5f * actorMove);
-			if (!(dx * dx + dy * dy + dz * dz <= slack * slack)) {
-				ref = m_skeleton.get();
-				wasRef = &m_actorAtRead;
-			}
-		}
 		if (m_haveSkeletonAtRead && ref && !s_worldOnly) {
-			const auto& was = *wasRef;
+			const auto& was = m_skeletonAtRead;
 			const auto& now = ref->world;
 			const float dx = now.translate.x - was.translate.x, dy = now.translate.y - was.translate.y, dz = now.translate.z - was.translate.z;
 			const bool sane = std::isfinite(was.scale) && was.scale >= kMinScale && was.scale <= kMaxScale &&
