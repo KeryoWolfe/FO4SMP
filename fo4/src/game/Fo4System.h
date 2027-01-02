@@ -93,7 +93,6 @@ namespace hdt
 
 	protected:
 		void anchorLooseChains(const char* a_file);
-		void setReferences();
 
 		// O(1) bone lookup index. These are just to speed up the hashmap more since BSStrings are pooled
 		struct PooledStringHash

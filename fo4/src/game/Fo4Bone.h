@@ -41,24 +41,6 @@ namespace hdt
 		// each bone's parent: a chain's parent is often simulated too, and its motion is already in the child's pose.
 		RE::NiTransform m_skeletonAtRead;
 		bool m_haveSkeletonAtRead = false;
-		// 1 January 2027: the motion carried is that of the bone's nearest animated ancestor, not the whole skeleton's:
-		// with the skeleton's, a head turning or bobbing (running) left face bones a frame behind the head, trailing and
-		// catching up (beards showed it). m_refLevels parents up from the node (set by Fo4SystemCreator::setReferences);
-		// -1: the skeleton. Ancestors of one chain share one reference, so a chain's motion isn't counted twice.
-		int m_refLevels = -1;
-		RE::NiNode* referenceNode() const
-		{
-			if (m_refLevels >= 0) {
-				RE::NiNode* n = m_node.get();
-				for (int i = 0; n && i < m_refLevels; ++i) {
-					n = n->parent;
-				}
-				if (n) {
-					return n;
-				}
-			}
-			return m_skeleton.get();
-		}
 
 		static constexpr float kMaxScale = 100.0f;    // a parent scale above this is taken as a glitch too
 		static constexpr float kMinScale = 0.01f;     // a node scale below this is taken as a glitch, not a real size
