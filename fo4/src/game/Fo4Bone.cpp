@@ -29,10 +29,6 @@ namespace hdt
 
 	void Fo4Bone::readTransform(float timeStep)
 	{
-		if (timeStep > RESET_PHYSICS && m_skeleton) {  // a step's read (resets also read, mid-write, and must not move the reference)
-			m_skeletonAtRead = m_skeleton->world;
-			m_haveSkeletonAtRead = true;
-		}
 		auto oldScale = m_currentTransform.getScale();
 
 		// 26 December 2026: a node's world transform can be stale: the game hadn't updated it. An NPC chosen for physics
@@ -72,6 +68,13 @@ namespace hdt
 					nodeWorld = fixed;
 				}
 			}
+		}
+		// On every read, resets included: a teleport's reset kept the place before the jump, and the next write moved the
+		// bones by the whole jump again.
+		m_worldAtRead = nodeWorld;
+		if (m_skeleton) {
+			m_skeletonAtRead = m_skeleton->world;
+			m_haveAtRead = true;
 		}
 		m_currentTransform = convertNi(nodeWorld);
 
@@ -223,7 +226,34 @@ namespace hdt
 
 	void Fo4Bone::writeTransform()
 	{
-		auto transform = m_rig.getWorldTransform() * m_rigToLocal;
+		const btTransform transform = m_rig.getWorldTransform() * m_rigToLocal;
+		RE::NiTransform world = m_node->world;
+		if (Finite(transform)) {
+			world.rotate = convertBt(transform.getBasis());
+			world.translate = convertBt(transform.getOrigin());
+			// Carried by the anchor's move since the read (see m_anchor), before the checks below: a follower that
+			// teleported between the read and the write takes its bones along instead of counting as an explosion.
+			auto sane = [](const RE::NiTransform& a_t) {
+				return std::isfinite(a_t.scale) && a_t.scale >= kMinScale && a_t.scale <= kMaxScale &&
+				       std::isfinite(a_t.translate.x) && std::isfinite(a_t.translate.y) && std::isfinite(a_t.translate.z);
+			};
+			if (m_haveAtRead && m_skeleton && !s_worldOnly && sane(m_skeletonAtRead) && sane(m_skeleton->world)) {
+				const auto* was = &m_skeletonAtRead;
+				const auto* now = &m_skeleton->world;
+				if (m_anchor && m_anchor->m_rig.isStaticOrKinematicObject() && sane(m_anchor->m_worldAtRead) && sane(m_anchor->m_node->world)) {
+					const auto a = fo4::LocalFromWorld(*was, m_anchor->m_worldAtRead).translate;
+					const auto b = fo4::LocalFromWorld(*now, m_anchor->m_node->world).translate;
+					const float dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
+					if (dx * dx + dy * dy + dz * dz < kAnchorDisagree * kAnchorDisagree) {
+						was = &m_anchor->m_worldAtRead;
+						now = &m_anchor->m_node->world;
+					}
+				}
+				const float scale = world.scale;
+				world = fo4::Compose(*now, fo4::LocalFromWorld(*was, world));
+				world.scale = scale;
+			}
+		}
 
 		// Fallout 4 (diagnostic and guard): a simulated bone that comes out of the step non-finite or far
 		// from its parent would drag its vertices across the map. Don't write it; put it back on the
@@ -231,7 +261,8 @@ namespace hdt
 		if (m_node->parent) {
 			const auto& p = m_node->parent->world.translate;
 			const btVector3 parentPos(p.x, p.y, p.z);
-			const float distance = Finite(transform) ? (transform.getOrigin() - parentPos).length() : -1.0f;
+			const btVector3 carried(world.translate.x, world.translate.y, world.translate.z);
+			const float distance = Finite(transform) ? (carried - parentPos).length() : -1.0f;
 			if (distance > kMaxDistanceFromParent) {
 				// Fallout 4 (11 December 2026): if the bone's node itself (the pose the game gave it, not yet
 				// overwritten this frame) is as far from its parent, the physics didn't explode: the game hasn't
@@ -290,26 +321,6 @@ namespace hdt
 
 		m_currentTransform.setBasis(transform.getBasis());
 		m_currentTransform.setOrigin(transform.getOrigin());
-
-		RE::NiTransform world = m_node->world;
-		world.rotate = convertBt(transform.getBasis());
-		world.translate = convertBt(transform.getOrigin());
-
-		// 26 December 2026: carry the pose along with the skeleton's motion since the read (see m_skeletonAtRead). Only
-		// for sane transforms and a move under 250 units (a bigger one is a jump, which resets the system).
-		if (m_haveSkeletonAtRead && m_skeleton && !s_worldOnly) {
-			const auto& was = m_skeletonAtRead;
-			const auto& now = m_skeleton->world;
-			const float dx = now.translate.x - was.translate.x, dy = now.translate.y - was.translate.y, dz = now.translate.z - was.translate.z;
-			const bool sane = std::isfinite(was.scale) && was.scale >= kMinScale && was.scale <= kMaxScale &&
-			                  std::isfinite(now.scale) && now.scale >= kMinScale && now.scale <= kMaxScale &&
-			                  std::isfinite(dx) && std::isfinite(dy) && std::isfinite(dz) && dx * dx + dy * dy + dz * dz < kMaxDistanceFromParent * kMaxDistanceFromParent;
-			if (sane) {
-				const float scale = world.scale;
-				world = fo4::Compose(now, fo4::LocalFromWorld(was, world));
-				world.scale = scale;
-			}
-		}
 
 		// Fallout 4: 4SMP steps after the game's frame (Main::OnIdle), so the engine's next update
 		// recomputes world transforms from local ones before anything is drawn; a world transform written

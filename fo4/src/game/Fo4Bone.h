@@ -35,12 +35,16 @@ namespace hdt
 		RE::NiPointer<RE::NiNode> m_node;
 		RE::NiPointer<RE::NiNode> m_skeleton;
 		RE::NiTransform m_restLocal;  // Fallout 4: the node's local transform when the bone was made (its NIF rest pose)
-		// Fallout 4 (26 December 2026): the skeleton's world transform when the step read it. The step's result is
-		// written a frame later (background step), after the actor has walked or turned on; the simulated pose is moved
-		// by the skeleton's motion since then, so breasts and butts don't trail one frame of it behind. The skeleton, not
-		// each bone's parent: a chain's parent is often simulated too, and its motion is already in the child's pose.
+		// Fallout 4 (2 January 2027): the step's result is written a frame after the skeleton was read (background step), so
+		// each simulated pose is moved by what its anchor did meanwhile: the animated bone its joints lead to (the head for
+		// lips, the chest for breasts). The bone then sits on the anchor exactly as the solver left it. Without an anchor, or
+		// if the anchor's move can't be right, the skeleton's move is used (26 December 2026's version, which missed the
+		// head's and chest's own turns).
+		Fo4Bone* m_anchor = nullptr;      // a bone of the same system, set by Fo4SystemCreator::setAnchors
+		RE::NiTransform m_worldAtRead;    // this bone's node, when the step read it
 		RE::NiTransform m_skeletonAtRead;
-		bool m_haveSkeletonAtRead = false;
+		bool m_haveAtRead = false;
+		static constexpr float kAnchorDisagree = 100.0f;  // units an anchor may move relative to its skeleton in a frame
 
 		static constexpr float kMaxScale = 100.0f;    // a parent scale above this is taken as a glitch too
 		static constexpr float kMinScale = 0.01f;     // a node scale below this is taken as a glitch, not a real size

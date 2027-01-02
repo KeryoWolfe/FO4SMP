@@ -103,6 +103,7 @@ namespace FO4SMP::FrameHook
 			std::scoped_lock guard{ PlayerPhysics::Lock() };
 			// The step launched last frame (on the worker thread) is waited for and written first, before PlayerPhysics
 			// adds or removes systems; then this frame's step is launched.
+			PlayerPhysics::RefreshAnimated();
 			double ms = PhysicsWorld::Get()->FinishStep();
 			PlayerPhysics::Update(g_defaults);
 

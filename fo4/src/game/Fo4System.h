@@ -37,6 +37,10 @@ namespace hdt
 		int findBoneIdx(const RE::BSFixedString& name);
 
 		static constexpr float kCarrySpeed = 700.0f;  // units/s: skeleton motion above this (vehicles, falls) carries the bones along
+		// 2 January 2027: bones' linear damping is measured against the skeleton's motion from kDragFreeFrom units/s (none of
+		// it) to kDragFreeFull (all of it): on foot it stays FSMP's air drag, on a vehicle it no longer pushes the bones back.
+		static constexpr float kDragFreeFrom = 300.0f;
+		static constexpr float kDragFreeFull = 600.0f;
 		float prepareForRead(float timeStep) override;
 
 		const std::vector<RE::BSTSmartPointer<SkinnedMeshBody>>& meshes() const { return m_meshes; }
@@ -93,6 +97,7 @@ namespace hdt
 
 	protected:
 		void anchorLooseChains(const char* a_file);
+		void setAnchors();
 
 		// O(1) bone lookup index. These are just to speed up the hashmap more since BSStrings are pooled
 		struct PooledStringHash

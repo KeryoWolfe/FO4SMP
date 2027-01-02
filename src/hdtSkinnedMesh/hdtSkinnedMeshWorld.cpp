@@ -309,8 +309,13 @@ namespace hdt
 					btRigidBody* body = rigidBodies[i];
 
 					// not realistic, just an approximate
-					if (!body->isStaticOrKinematicObject())
+					if (!body->isStaticOrKinematicObject()) {
+						const auto* bone = static_cast<const SkinnedMeshBone*>(body->getUserPointer());
+						const btVector3 reference = bone ? bone->m_dampingVelocity : btVector3(0, 0, 0);
+						body->setLinearVelocity(body->getLinearVelocity() - reference);
 						body->applyDamping(timeStep);
+						body->setLinearVelocity(body->getLinearVelocity() + reference);
+					}
 
 					body->predictIntegratedTransform(timeStep, body->getInterpolationWorldTransform());
 				}

@@ -149,9 +149,15 @@ namespace hdt
 		// behind on their joints, stretched out and through the seat. The part of the skeleton's motion above running
 		// speed now moves every bone of the system with it before the step (animated and simulated alike, so the
 		// animated ones' velocities don't carry it either): the physics feels only on-foot speeds.
-		else if (m_initialized && timeStep > RESET_PHYSICS) {
+		btVector3 dampingVelocity(0, 0, 0);
+		if (m_initialized && timeStep > RESET_PHYSICS) {
 			const btVector3 moved = pos - m_lastRootPos;
 			const float speed = moved.length() / timeStep;
+			if (speed > kDragFreeFrom) {
+				const float felt = std::min(speed, kCarrySpeed);  // what the physics sees after the carry below
+				const float share = std::min(1.0f, (speed - kDragFreeFrom) / (kDragFreeFull - kDragFreeFrom));
+				dampingVelocity = moved * (felt * share / (speed * timeStep));
+			}
 			if (speed > kCarrySpeed) {
 				const btVector3 carry = moved * (1.0f - kCarrySpeed / speed);
 				for (auto& bone : m_bones) {
@@ -172,6 +178,9 @@ namespace hdt
 			}
 		}
 		m_lastRootPos = pos;
+		for (auto& bone : m_bones) {
+			bone->m_dampingVelocity = dampingVelocity;
+		}
 
 		if (!m_initialized) {
 			timeStep = RESET_PHYSICS;
@@ -540,6 +549,7 @@ namespace hdt
 		if (s_anchorLooseChains) {
 			anchorLooseChains(path.c_str());  // before the builds: bodies read their bones' kinematic flags
 		}
+		setAnchors();
 
 		if (m_deferredBuilds.size() > 2) {
 			tbb::parallel_for_each(
@@ -1422,6 +1432,46 @@ namespace hdt
 				}
 			} else if (m_reader->GetInspected() == XMLReader::Inspected::EndTag)
 				break;
+		}
+	}
+
+	// Fallout 4 (2 January 2027): each simulated bone's anchor (Fo4Bone::m_anchor): the animated bone fewest joints away.
+	void Fo4SystemCreator::setAnchors()
+	{
+		std::unordered_map<SkinnedMeshBone*, std::vector<SkinnedMeshBone*>> joined;
+		auto join = [&](const BoneScaleConstraint* a_c) {
+			if (a_c && a_c->m_boneA && a_c->m_boneB) {
+				joined[a_c->m_boneA].push_back(a_c->m_boneB);
+				joined[a_c->m_boneB].push_back(a_c->m_boneA);
+			}
+		};
+		for (auto& c : m_mesh->m_constraints) {
+			join(c.get());
+		}
+		for (auto& g : m_mesh->m_constraintGroups) {
+			for (auto& c : g->m_constraints) {
+				join(c.get());
+			}
+		}
+		// Outwards from every animated bone at once, so the first to reach a simulated bone is its nearest.
+		std::vector<Fo4Bone*> queue;
+		for (auto& b : m_mesh->m_bones) {
+			auto* bone = static_cast<Fo4Bone*>(b.get());
+			bone->m_anchor = nullptr;
+			if (bone->m_rig.isStaticOrKinematicObject()) {
+				queue.push_back(bone);
+			}
+		}
+		for (std::size_t i = 0; i < queue.size(); ++i) {
+			auto* from = queue[i];
+			auto* anchor = from->m_rig.isStaticOrKinematicObject() ? from : from->m_anchor;
+			for (auto* next : joined[from]) {
+				auto* bone = static_cast<Fo4Bone*>(next);
+				if (!bone->m_rig.isStaticOrKinematicObject() && !bone->m_anchor) {
+					bone->m_anchor = anchor;
+					queue.push_back(bone);
+				}
+			}
 		}
 	}
 

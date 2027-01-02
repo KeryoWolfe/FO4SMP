@@ -21,6 +21,10 @@ namespace FO4SMP::PlayerPhysics
 	// minus one, are chosen and get the same treatment from their attaches. NPCs no longer chosen are dropped.
 	void Update(const hdt::DefaultBBPList& a_defaults);
 
+	// Before the step's result is written: the animated bones 4SMP moves itself (face nodes, added and helper bones) are
+	// put where this frame's skeleton has them; the result is carried along by them. The lock must be held.
+	void RefreshAnimated();
+
 	// smp.maximumActiveSkeletons: the player plus up to this many minus one NPCs.
 	void SetMaxActive(int a_maxActive);
 

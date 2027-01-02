@@ -23,6 +23,9 @@ namespace hdt
 		float m_windFactor = 1.0f;  // Mapped to <wind-factor> in the XML. Acts as a multiplier for the global wind force applied to this bone (0.0 = no wind, 2.0 = double wind)
 
 		btRigidBody m_rig;
+		// Fallout 4 port (2 January 2027): the velocity linear damping is measured against (0: the world, as FSMP). Bullet's
+		// damping acts as air drag, so on a vehicle it pressed breasts into the chest for as long as it moved.
+		btVector3 m_dampingVelocity{ 0, 0, 0 };
 		btTransform m_localToRig;
 		btTransform m_rigToLocal;
 		btQsTransform m_currentTransform;

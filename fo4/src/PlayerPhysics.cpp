@@ -73,6 +73,7 @@ namespace FO4SMP::PlayerPhysics
 			// Milestone 5: when this actor's face skin entries were last checked for bones outside the scene graph.
 			RE::NiAVObject* headCheckedRoot = nullptr;  // the 3D the face bones were last looked for in
 			std::chrono::steady_clock::time_point headCheckAt{};
+			std::chrono::steady_clock::time_point faceLostAt{};  // the game took a head part off (it rebuilds the face): look every frame for the new one
 			bool usingNifPlacement = false;
 			std::vector<RE::NiNode*> restOrder;  // placed added bones, parents first
 			// NIF nodes no skin uses that the skeleton lacks (helper nodes, see PlaceAddedBonesFromNif): ours, held here,
@@ -256,8 +257,13 @@ namespace FO4SMP::PlayerPhysics
 			std::unordered_map<RE::NiNode*, RE::NiTransform> nifLocal;
 			std::vector<FacePart> parts;
 			bool systemsBuilt = false;
+			// 2 January 2027: the face is looked at again and again (the game rebuilds faces in place), so the look starts
+			// at the face node once it's known, and shapes that can't be helped aren't tried (and logged) each time.
+			RE::NiPointer<RE::NiAVObject> faceNode;
+			std::vector<RE::NiPointer<RE::BSTriShape>> hopeless;
 		};
 		std::unordered_map<std::uint32_t, FaceNodes> g_faces;
+		std::uint64_t g_facesRebuilt = 0;      // faces the game rebuilt in place, since the last report
 		std::uint64_t g_faceNodesPutBack = 0;  // simulated face nodes put back on their parents (UpdateFaceNodes)
 		// Nodes of faces whose 3D went away: a skin instance may still point at them, so they are never freed.
 		std::vector<RE::NiPointer<RE::NiNode>> g_faceGraveyard;
@@ -375,6 +381,10 @@ namespace FO4SMP::PlayerPhysics
 				known.emplace(part.shape.get(), std::move(part));
 			}
 			face.parts.clear();
+			std::erase_if(face.hopeless, [&](const auto& s) { return !IsAttachedUnder(s.get(), a_root); });
+			if (face.faceNode && !IsAttachedUnder(face.faceNode.get(), a_root)) {
+				face.faceNode.reset();
+			}
 			int newParts = 0, pointed = 0, rebound = 0;
 			std::unordered_set<RE::NiNode*> created;     // face nodes made in this call
 			std::unordered_set<RE::NiNode*> bindPlaced;  // of those, placed from a skin's bind data
@@ -386,10 +396,15 @@ namespace FO4SMP::PlayerPhysics
 					return;
 				}
 				const bool inFace = a_inFace || hdt::fo4::IsKindOf(a_o, ".?AVBSFaceGenNiNode@@"sv);
+				if (inFace && !a_inFace && !face.faceNode) {
+					face.faceNode = RE::NiPointer<RE::NiAVObject>(a_o);
+				}
 				if (auto* tri = inFace ? hdt::castBSTriShape(a_o) : nullptr) {
+					const bool hopeless = std::ranges::any_of(face.hopeless, [&](const auto& s) { return s.get() == tri; });  // as it is: kept if it's a known part
+					bool failed = false;
 					hdt::fo4::SkinnedShape skinned;
 					std::vector<std::uint32_t> orphans;
-					if (hdt::fo4::ReadSkinnedShape(tri, skinned, false).empty()) {
+					if (!hopeless && hdt::fo4::ReadSkinnedShape(tri, skinned, false).empty()) {
 						for (std::uint32_t i = 0; i < skinned.bones.size(); ++i) {
 							auto* bone = skinned.bones[i].node;
 							if (bone && !IsAttachedUnder(bone, a_root) && !ours.contains(bone)) {
@@ -406,6 +421,7 @@ namespace FO4SMP::PlayerPhysics
 						const auto* model = HeadPartModel(tri->name.c_str());
 						bool done = false;
 						if (!model) {
+							failed = true;
 							if (problems.size() < 8) {
 								problems.push_back(std::format("shape '{}': no head part of that name", tri->name.c_str()));
 							}
@@ -416,6 +432,7 @@ namespace FO4SMP::PlayerPhysics
 							std::unordered_map<std::string, std::vector<std::string>> nifShapes;
 							const auto error = data.empty() ? std::string{ "not found (loose files only)" } : hdt::fo4::ReadNifNodes(data, nifNodes);
 							if (!error.empty()) {
+								failed = true;
 								if (problems.size() < 8) {
 									problems.push_back(std::format("shape '{}': NIF {}: {}", tri->name.c_str(), nifPath, error));
 								}
@@ -510,6 +527,7 @@ namespace FO4SMP::PlayerPhysics
 									auto* bone = skinned.bones[i].node;
 									auto* target = ensure(bone->name.c_str(), 0);
 									if (!target) {
+										failed = true;
 										if (problems.size() < 8) {
 											problems.push_back(std::format("shape '{}': bone '{}' isn't placed under a skeleton bone in {}", tri->name.c_str(), bone->name.c_str(), nifPath));
 										}
@@ -546,6 +564,9 @@ namespace FO4SMP::PlayerPhysics
 								}
 							}
 						}
+						if (failed) {
+							face.hopeless.push_back(RE::NiPointer<RE::BSTriShape>(tri));
+						}
 					}
 				}
 				if (auto* n = hdt::castNiNode(a_o)) {
@@ -554,7 +575,11 @@ namespace FO4SMP::PlayerPhysics
 					}
 				}
 			};
-			walk(a_root, 0, false);
+			if (face.faceNode) {
+				walk(face.faceNode.get(), 0, true);
+			} else {
+				walk(a_root, 0, false);
+			}
 			for (const auto& p : problems) {
 				logger::info("{}: face bones left as they are ({})", Label(), p);
 			}
@@ -570,12 +595,24 @@ namespace FO4SMP::PlayerPhysics
 		// Milestone 5: whether an actor's face has a head part with physics (SMP hair), for actors whose outfit has
 		// none. Per head part model, read once; per actor, once per 3D.
 		std::unordered_map<std::string, bool> g_headPartPhysics;  // model path -> its NIF names a physics XML
-		std::unordered_map<std::uint32_t, std::pair<RE::NiAVObject*, bool>> g_faceProbe;  // form ID -> (3D, result)
+		struct FaceProbe
+		{
+			RE::NiAVObject* root = nullptr;  // only compared
+			bool found = false;
+			int tries = 0;
+			std::chrono::steady_clock::time_point next{};  // not found: look again then (the head can arrive after the body)
+		};
+		std::unordered_map<std::uint32_t, FaceProbe> g_faceProbe;  // form ID -> the last look
 
 		bool FaceHasPhysics(std::uint32_t a_formID, RE::NiAVObject* a_root)
 		{
-			if (const auto it = g_faceProbe.find(a_formID); it != g_faceProbe.end() && it->second.first == a_root) {
-				return it->second.second;
+			const auto now = std::chrono::steady_clock::now();
+			int tries = 0;
+			if (const auto it = g_faceProbe.find(a_formID); it != g_faceProbe.end() && it->second.root == a_root) {
+				if (it->second.found || now < it->second.next) {
+					return it->second.found;
+				}
+				tries = it->second.tries;
 			}
 			bool found = false;
 			std::string part;
@@ -607,7 +644,7 @@ namespace FO4SMP::PlayerPhysics
 			if (g_faceProbe.size() > 4096) {
 				g_faceProbe.clear();
 			}
-			g_faceProbe[a_formID] = { a_root, found };
+			g_faceProbe[a_formID] = { a_root, found, tries + 1, now + std::chrono::seconds(tries < 5 ? 1 : 15) };
 			if (found) {
 				logger::info("NPC {:08X} physics: no physics outfit, but face part '{}' has physics", a_formID, part);
 			}
@@ -616,7 +653,7 @@ namespace FO4SMP::PlayerPhysics
 
 		// Each frame, before the physics reads the skeleton: the actor's own face nodes follow their parents, except
 		// those the physics moves.
-		void UpdateFaceNodes(RE::NiAVObject* a_root)
+		void UpdateFaceNodes(RE::NiAVObject* a_root, bool a_animatedOnly = false)
 		{
 			const auto it = g_faces.find(S().formID);
 			if (it == g_faces.end() || it->second.root != a_root) {
@@ -631,6 +668,9 @@ namespace FO4SMP::PlayerPhysics
 				if (S().suspended || !it->second.simulated.contains(n.get())) {
 					n->world = hdt::fo4::Compose(n->parent->world, n->local);
 					continue;
+				}
+				if (a_animatedOnly) {
+					continue;  // the write that follows places it
 				}
 				// 1 January 2027: a simulated face node is moved only by 4SMP's writes (it isn't in the scene graph),
 				// so a frame without one (no step, a result dropped while systems changed, a write refused after a
@@ -2185,6 +2225,30 @@ namespace FO4SMP::PlayerPhysics
 			s_odd = bad;
 		}
 
+		// The face's physics alone is dropped, and built again on this actor's next turn; the body's goes on.
+		void DropFaceSystems(std::string_view a_why, std::chrono::steady_clock::time_point a_now)
+		{
+			const bool body = std::ranges::any_of(S().built, [](const Built& b) { return !b.face; });
+			const bool any = std::ranges::any_of(S().built, [](const Built& b) { return b.face; });
+			const bool hadPhysics = body || any;  // without any, the first build's settling time stands
+			if (S().suspended || (any && !body)) {
+				Drop(a_why);  // out of view (its systems aren't in the world), or nothing but a face
+			} else {
+				for (auto it = S().built.begin(); it != S().built.end();) {
+					if (it->face) {
+						PhysicsWorld::Get()->RemoveSystem(it->system.get());
+						it = S().built.erase(it);
+					} else {
+						++it;
+					}
+				}
+				ForgetFaceSystems();
+			}
+			if (S().simulate && hadPhysics) {
+				S().nextCheck = a_now;  // also when no face system was there: the new part may have come after the last look
+			}
+		}
+
 		// One actor's frame: rebuild on a new physics attach or a new 3D, keep the kinematic added bones on their
 		// NIF parents, build when due, drop what's no longer attached. g_current is a_state.
 		void UpdateActor(ActorState& a_state, RE::NiAVObject* a_root, std::uint32_t a_generation, const hdt::DefaultBBPList& a_defaults, std::chrono::steady_clock::time_point a_now)
@@ -2207,14 +2271,32 @@ namespace FO4SMP::PlayerPhysics
 					PlaceOnly(a_root);  // held by ApplyFollow until the build, which clears it
 				}
 			}
+			// 2 January 2027: the game rebuilds NPCs' faces in place (27 times in 35 minutes, the same NPC up to three times in
+			// six seconds). The new face is skinned to the head part's shared bones, which belong to no actor, so it stretched
+			// until 4SMP looked again: a second for a simulated NPC, never for a placed one. A head part that's gone is now
+			// noticed at once, the new one looked for every frame, and every face looked at twice a second besides.
+			if (a_root && !g_faceEditing) {
+				if (const auto it = g_faces.find(S().formID); it != g_faces.end() && it->second.root == a_root &&
+					std::ranges::any_of(it->second.parts, [&](const FacePart& p) { return !IsAttachedUnder(p.shape.get(), a_root); })) {
+					DropFaceSystems("the game rebuilt the face", a_now);
+					S().faceLostAt = a_now;
+					S().headCheckAt = a_now;
+					++g_facesRebuilt;
+				}
+			}
 			if (a_root && S().headCheckAt.time_since_epoch().count() && a_now >= S().headCheckAt) {
 				if (BuildFace(a_root) > 0 && S().simulate && Face().systemsBuilt) {
-					// A new face part with physics (a new hairstyle): rebuild this actor's systems.
-					Drop("a face part with physics appeared");
-					S().nextCheck = a_now;
+					DropFaceSystems("a face part with physics appeared", a_now);  // a new hairstyle: only the face's physics is rebuilt
 				}
-				// The player's face can be rebuilt in place (LooksMenu, a new hairstyle): look again now and then.
-				S().headCheckAt = S().isPlayer ? a_now + Seconds(2.0) : std::chrono::steady_clock::time_point{};  // player: a new hairstyle within 2 s
+				const auto& face = Face();
+				if (!face.parts.empty()) {
+					S().faceLostAt = {};
+					S().headCheckAt = a_now + Seconds(0.5);
+				} else if (S().faceLostAt.time_since_epoch().count() && a_now - S().faceLostAt < Seconds(5.0)) {
+					S().headCheckAt = a_now;  // next frame
+				} else {
+					S().headCheckAt = a_now + Seconds(face.faceNode ? 1.0 : 3.0);  // no head part needing 4SMP (yet); creatures have no face node
+				}
 			}
 			if (a_root) {
 				UpdateFaceNodes(a_root);
@@ -2586,6 +2668,10 @@ namespace FO4SMP::PlayerPhysics
 					logger::info("Actor physics: an NPC build waited for the next frame {} time(s) in the last minute (one build a frame)", g_buildsDeferred);
 					g_buildsDeferred = 0;
 				}
+				if (g_facesRebuilt > 0) {
+					logger::info("Actor physics: the game rebuilt {} face(s) in place in the last minute; their bones were pointed at the actor again", g_facesRebuilt);
+					g_facesRebuilt = 0;
+				}
 				if (g_faceNodesPutBack > 0) {
 					logger::info("Actor physics: {} stranded face node(s) put back on their parents in the last minute", g_faceNodesPutBack);
 					g_faceNodesPutBack = 0;
@@ -2624,7 +2710,7 @@ namespace FO4SMP::PlayerPhysics
 					}
 					const auto& q = root->world.translate;
 					const float d = std::sqrt((p.x - q.x) * (p.x - q.x) + (p.y - q.y) * (p.y - q.y) + (p.z - q.z) * (p.z - q.z));
-					if (d <= g_npcDistance + kNpcKeepBonus && FaceHasPhysics(other.formID, root)) {
+					if (d <= kPlaceDistance && FaceHasPhysics(other.formID, root)) {  // beyond the physics' reach too: unplaced, the face stretches
 						actors.push_back(other);
 					}
 				}
@@ -2641,6 +2727,24 @@ namespace FO4SMP::PlayerPhysics
 			UpdateActor(state, state.isPlayer ? playerRoot : RootOf(state), generationOf(id), a_defaults, now);
 		}
 		g_current = &g_actors[0x14];
+	}
+
+	void RefreshAnimated()
+	{
+		auto* const before = g_current;
+		for (auto& [id, state] : g_actors) {
+			if (state.built.empty() || state.suspended || !state.root) {
+				continue;
+			}
+			auto* root = RootOf(state);
+			if (root != state.root) {
+				continue;  // a new 3D: Update drops this actor's physics
+			}
+			g_current = &state;
+			UpdateFaceNodes(root, true);
+			ApplyFollow();
+		}
+		g_current = before;
 	}
 
 	std::uint32_t TakeSystemResets()

@@ -4,6 +4,15 @@
 
 ## V2 (27 December 2026)
 
+### Not tested in game yet (2 January 2027)
+
+- Faces the game rebuilds in place get their bones back at once instead of after a second (or never, for NPCs 4SMP
+  only places); NPCs with a physics face are looked after out to 8,000 units whatever they wear.
+- Simulated bones are carried by the animated bone they hang from (head, chest) between the step and the write, not by
+  the skeleton as a whole; a teleport no longer counts as an explosion or leaves a stale reference.
+- On vehicles, linear damping is measured against the actor's own motion (none of it below 300 units/s, all of it from
+  600): air drag pressed breasts into the chest.
+
 Fallout 4 1.11.240 (AE) tested in game, 21-27 December 2026. OG and NG use the same addresses as V1.1 and weren't
 re-tested.
 
