@@ -1449,27 +1449,9 @@ namespace hdt
 			if (bone->m_rig.isStaticOrKinematicObject() || !bone->m_node) {
 				continue;
 			}
-			// Only a node the game itself moves before 4SMP writes: one attached to its parent in the scene graph.
-			// 4SMP's own face and helper nodes hang off it by their parent pointer only, and are moved later in the
-			// frame (after the write), so as a reference they carried nothing (1 January 2027: faces got worse).
-			auto attached = [](RE::NiNode* a_node) {
-				auto* parent = a_node->parent;
-				if (!parent) {
-					return false;
-				}
-				for (auto& child : fo4::Children(parent)) {
-					if (child.get() == a_node) {
-						return true;
-					}
-				}
-				return false;
-			};
 			RE::NiNode* n = bone->m_node->parent;
 			for (int levels = 1; n && levels <= 32; ++levels, n = n->parent) {
-				if (n == bone->m_skeleton.get()) {
-					break;  // the skeleton itself: the default
-				}
-				if (!simulated.contains(n) && attached(n)) {
+				if (!simulated.contains(n)) {
 					bone->m_refLevels = levels;
 					break;
 				}
